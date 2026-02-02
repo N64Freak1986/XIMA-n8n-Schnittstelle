@@ -1,0 +1,172 @@
+{
+  "name": "04 - Mehrstufiger Workflow mit Statussteuerung",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-workflow",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Vollständigkeitsprüfung der Formulardaten\nconst pflichtfelder = ['vorname', 'nachname', 'email', 'betreff'];\nconst fehlend = pflichtfelder.filter(f => !$input.item.json.body[f]);\n\nreturn [{\n  json: {\n    vorgangsId: $input.item.json.body.vorgangsId,\n    vollstaendig: fehlend.length === 0,\n    fehlendeFelder: fehlend,\n    formulardaten: $input.item.json.body\n  }\n}];"
+      },
+      "id": "pruefung",
+      "name": "Stufe 1: Vollständigkeitsprüfung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "" },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.vollstaendig }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-vollstaendig",
+      "name": "Vollständig?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $('Stufe 1: Vollständigkeitsprüfung').item.json.vorgangsId + '/status' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"status\": \"in_pruefung\", \"kommentar\": \"Antrag vollständig, fachliche Prüfung eingeleitet\"}",
+        "options": {}
+      },
+      "id": "status-in-pruefung",
+      "name": "Status: In Prüfung",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $('Stufe 1: Vollständigkeitsprüfung').item.json.vorgangsId + '/status' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'unvollstaendig', kommentar: 'Fehlende Felder: ' + $('Stufe 1: Vollständigkeitsprüfung').item.json.fehlendeFelder.join(', ') }) }}",
+        "options": {}
+      },
+      "id": "status-unvollstaendig",
+      "name": "Status: Unvollständig",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 440]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fachliche Prüfung (Platzhalter - hier eigene Logik einfügen)\nconst daten = $('Stufe 1: Vollständigkeitsprüfung').item.json.formulardaten;\n\nreturn [{\n  json: {\n    vorgangsId: $('Stufe 1: Vollständigkeitsprüfung').item.json.vorgangsId,\n    geprueft: true,\n    ergebnis: 'genehmigt',\n    kommentar: 'Fachliche Prüfung bestanden'\n  }\n}];"
+      },
+      "id": "fachliche-pruefung",
+      "name": "Stufe 2: Fachliche Prüfung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 200]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/status' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: $json.ergebnis, kommentar: $json.kommentar }) }}",
+        "options": {}
+      },
+      "id": "status-entscheidung",
+      "name": "Stufe 3: Status-Update Entscheidung",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', vorgangsId: $('Stufe 1: Vollständigkeitsprüfung').item.json.vorgangsId, ergebnis: 'workflow_abgeschlossen' }) }}"
+      },
+      "id": "respond-ok",
+      "name": "Antwort: Abgeschlossen",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'error', vorgangsId: $('Stufe 1: Vollständigkeitsprüfung').item.json.vorgangsId, fehlendeFelder: $('Stufe 1: Vollständigkeitsprüfung').item.json.fehlendeFelder }) }}",
+        "options": { "responseCode": 422 }
+      },
+      "id": "respond-fehler",
+      "name": "Antwort: Unvollständig",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 440]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook": {
+      "main": [
+        [{ "node": "Stufe 1: Vollständigkeitsprüfung", "type": "main", "index": 0 }]
+      ]
+    },
+    "Stufe 1: Vollständigkeitsprüfung": {
+      "main": [
+        [{ "node": "Vollständig?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Vollständig?": {
+      "main": [
+        [{ "node": "Status: In Prüfung", "type": "main", "index": 0 }],
+        [{ "node": "Status: Unvollständig", "type": "main", "index": 0 }]
+      ]
+    },
+    "Status: In Prüfung": {
+      "main": [
+        [{ "node": "Stufe 2: Fachliche Prüfung", "type": "main", "index": 0 }]
+      ]
+    },
+    "Stufe 2: Fachliche Prüfung": {
+      "main": [
+        [{ "node": "Stufe 3: Status-Update Entscheidung", "type": "main", "index": 0 }]
+      ]
+    },
+    "Stufe 3: Status-Update Entscheidung": {
+      "main": [
+        [{ "node": "Antwort: Abgeschlossen", "type": "main", "index": 0 }]
+      ]
+    },
+    "Status: Unvollständig": {
+      "main": [
+        [{ "node": "Antwort: Unvollständig", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Mehrstufig" },
+    { "name": "Statussteuerung" }
+  ]
+}

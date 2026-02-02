@@ -1,0 +1,155 @@
+{
+  "name": "03 - Fachverfahren-Anbindung (SOAP/REST)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-fachverfahren",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            { "outputKey": "REST", "value": "REST" },
+            { "outputKey": "SOAP", "value": "SOAP" }
+          ]
+        },
+        "fallbackOutput": "extra",
+        "options": {},
+        "dataType": "string",
+        "value1": "={{ $json.body.schnittstellenTyp || 'REST' }}"
+      },
+      "id": "switch-typ",
+      "name": "REST oder SOAP?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Formcycle Webhook').item.json.body.fachverfahrenUrl || 'https://fachverfahren.behoerde.example.de/api/v1/antrag' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Formcycle Webhook').item.json.body.fachdaten || $('Formcycle Webhook').item.json.body) }}",
+        "options": {}
+      },
+      "id": "rest-call",
+      "name": "REST-Aufruf Fachverfahren",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 200],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "FV_REST_CREDENTIAL_ID",
+          "name": "Fachverfahren-REST"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Formcycle Webhook').item.json.body.fachverfahrenUrl || 'https://fachverfahren.behoerde.example.de/ws/antrag' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "text/xml; charset=utf-8" },
+            { "name": "SOAPAction", "value": "={{ $('Formcycle Webhook').item.json.body.soapAction || 'urn:AntragEinreichen' }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "string",
+        "body": "={{ $('Formcycle Webhook').item.json.body.soapEnvelope }}",
+        "options": {}
+      },
+      "id": "soap-call",
+      "name": "SOAP-Aufruf Fachverfahren",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 420],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "FV_SOAP_CREDENTIAL_ID",
+          "name": "Fachverfahren-SOAP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ fachverfahrenAntwort: $json.data || $json, vorgangsId: $('Formcycle Webhook').item.json.body.vorgangsId, status: $json.statusCode || 'verarbeitet' }) }}"
+      },
+      "id": "merge-result",
+      "name": "Ergebnis zusammenführen",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', ergebnis: $json }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1160, 300]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook": {
+      "main": [
+        [{ "node": "REST oder SOAP?", "type": "main", "index": 0 }]
+      ]
+    },
+    "REST oder SOAP?": {
+      "main": [
+        [{ "node": "REST-Aufruf Fachverfahren", "type": "main", "index": 0 }],
+        [{ "node": "SOAP-Aufruf Fachverfahren", "type": "main", "index": 0 }]
+      ]
+    },
+    "REST-Aufruf Fachverfahren": {
+      "main": [
+        [{ "node": "Ergebnis zusammenführen", "type": "main", "index": 0 }]
+      ]
+    },
+    "SOAP-Aufruf Fachverfahren": {
+      "main": [
+        [{ "node": "Ergebnis zusammenführen", "type": "main", "index": 0 }]
+      ]
+    },
+    "Ergebnis zusammenführen": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Fachverfahren" },
+    { "name": "SOAP" },
+    { "name": "REST" }
+  ]
+}

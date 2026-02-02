@@ -1,0 +1,126 @@
+{
+  "name": "02 - DMS-Ablage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-dms",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ metadata: { titel: $json.body.betreff || 'Formulareinreichung', aktenzeichen: $json.body.aktenzeichen || '', dokumenttyp: $json.body.dokumenttyp || 'Antrag', ersteller: $json.body.vorname + ' ' + $json.body.nachname, erstelldatum: new Date().toISOString(), formularId: $json.body.formularId || '', vorgangsId: $json.body.vorgangsId || '' } }) }}"
+      },
+      "id": "prepare-metadata",
+      "name": "DMS-Metadaten vorbereiten",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://gotenberg:3000/forms/chromium/convert/html",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": []
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "pdf-erzeugen",
+      "name": "PDF erzeugen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://dms.behoerde.example.de/api/v1/documents",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "multipart/form-data" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            { "name": "metadata", "value": "={{ JSON.stringify($('DMS-Metadaten vorbereiten').item.json.metadata) }}" },
+            { "name": "file", "parameterType": "formBinaryData", "inputDataFieldName": "data" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dms-upload",
+      "name": "DMS-Ablage (REST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DMS_CREDENTIAL_ID",
+          "name": "DMS-API-Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', dmsDocumentId: $json.documentId, message: 'Dokument im DMS abgelegt' }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook": {
+      "main": [
+        [{ "node": "DMS-Metadaten vorbereiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "DMS-Metadaten vorbereiten": {
+      "main": [
+        [{ "node": "PDF erzeugen", "type": "main", "index": 0 }]
+      ]
+    },
+    "PDF erzeugen": {
+      "main": [
+        [{ "node": "DMS-Ablage (REST)", "type": "main", "index": 0 }]
+      ]
+    },
+    "DMS-Ablage (REST)": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "DMS" }
+  ]
+}

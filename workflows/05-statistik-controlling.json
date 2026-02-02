@@ -1,0 +1,146 @@
+{
+  "name": "05 - Statistik und Controlling",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "cronExpression", "expression": "0 6 * * 1" }
+          ]
+        }
+      },
+      "id": "cron-trigger",
+      "name": "Wöchentlicher Report (Mo 6:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://formcycle.behoerde.example.de/api/vorgaenge",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "status", "value": "alle" },
+            { "name": "von", "value": "={{ $now.minus({days: 7}).toISO() }}" },
+            { "name": "bis", "value": "={{ $now.toISO() }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "formcycle-daten",
+      "name": "Formcycle Vorgangsdaten abrufen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "FC_API_CREDENTIAL_ID",
+          "name": "Formcycle-API-Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const vorgaenge = $input.all().map(i => i.json);\n\n// Statistiken berechnen\nconst gesamt = vorgaenge.length;\nconst nachStatus = {};\nconst nachFormular = {};\n\nfor (const v of vorgaenge) {\n  nachStatus[v.status] = (nachStatus[v.status] || 0) + 1;\n  nachFormular[v.formularName] = (nachFormular[v.formularName] || 0) + 1;\n}\n\nreturn [{\n  json: {\n    zeitraum: { von: $now.minus({days: 7}).toISO(), bis: $now.toISO() },\n    gesamt,\n    nachStatus,\n    nachFormular,\n    details: vorgaenge\n  }\n}];"
+      },
+      "id": "statistik-berechnen",
+      "name": "Statistik berechnen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "toFile",
+        "fileFormat": "xlsx",
+        "options": {
+          "fileName": "={{ 'Formcycle_Report_' + $now.toFormat('yyyy-MM-dd') + '.xlsx' }}"
+        }
+      },
+      "id": "excel-export",
+      "name": "Excel-Export",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 4.5,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "formcycle_statistik",
+        "columns": "zeitraum_von, zeitraum_bis, gesamt, daten_json",
+        "options": {}
+      },
+      "id": "db-speichern",
+      "name": "In Datenbank speichern",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [900, 420],
+      "credentials": {
+        "postgres": {
+          "id": "DB_CREDENTIAL_ID",
+          "name": "Statistik-DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "statistik@behoerde.example.de",
+        "toEmail": "controlling@behoerde.example.de",
+        "subject": "={{ 'Wöchentlicher Formcycle-Report ' + $now.toFormat('dd.MM.yyyy') }}",
+        "emailType": "text",
+        "message": "={{ 'Wöchentlicher Statistik-Report\\n\\nZeitraum: ' + $('Statistik berechnen').item.json.zeitraum.von + ' bis ' + $('Statistik berechnen').item.json.zeitraum.bis + '\\n\\nGesamt-Vorgänge: ' + $('Statistik berechnen').item.json.gesamt + '\\n\\nDetails siehe Anhang.' }}",
+        "options": {
+          "attachments": "data"
+        }
+      },
+      "id": "report-mail",
+      "name": "Report per Mail senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1120, 200],
+      "credentials": {
+        "smtp": {
+          "id": "SMTP_CREDENTIAL_ID",
+          "name": "Behörden-SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Wöchentlicher Report (Mo 6:00)": {
+      "main": [
+        [{ "node": "Formcycle Vorgangsdaten abrufen", "type": "main", "index": 0 }]
+      ]
+    },
+    "Formcycle Vorgangsdaten abrufen": {
+      "main": [
+        [{ "node": "Statistik berechnen", "type": "main", "index": 0 }]
+      ]
+    },
+    "Statistik berechnen": {
+      "main": [
+        [
+          { "node": "Excel-Export", "type": "main", "index": 0 },
+          { "node": "In Datenbank speichern", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Excel-Export": {
+      "main": [
+        [{ "node": "Report per Mail senden", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Statistik" },
+    { "name": "Controlling" }
+  ]
+}

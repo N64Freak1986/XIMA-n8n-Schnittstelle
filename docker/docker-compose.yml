@@ -1,0 +1,82 @@
+version: "3.8"
+
+# n8n + Gotenberg (PDF-Service) für die Formcycle-Integration
+# Verwendung: docker compose up -d
+
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      # Basis-Konfiguration
+      - N8N_HOST=n8n.behoerde.example.de
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=https
+      - WEBHOOK_URL=https://n8n.behoerde.example.de/
+
+      # Sicherheit
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-changeme}
+
+      # Verschlüsselung
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-change-this-to-a-random-string}
+
+      # Execution-Einstellungen
+      - EXECUTIONS_DATA_SAVE_ON_ERROR=all
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=all
+      - EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=true
+
+      # Payload-Größe (Standard: 16MB)
+      - N8N_PAYLOAD_SIZE_MAX=64
+
+      # Zeitzone
+      - GENERIC_TIMEZONE=Europe/Berlin
+      - TZ=Europe/Berlin
+
+      # Datenbank (PostgreSQL empfohlen für Produktion)
+      # - DB_TYPE=postgresdb
+      # - DB_POSTGRESDB_HOST=postgres
+      # - DB_POSTGRESDB_PORT=5432
+      # - DB_POSTGRESDB_DATABASE=n8n
+      # - DB_POSTGRESDB_USER=n8n
+      # - DB_POSTGRESDB_PASSWORD=${DB_PASSWORD:-changeme}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - n8n-net
+
+  # Gotenberg - PDF-Erzeugung aus HTML
+  # Docs: https://gotenberg.dev/
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GOTENBERG_API_TIMEOUT=60s
+    networks:
+      - n8n-net
+
+  # Optional: PostgreSQL für n8n-Persistenz (Produktion)
+  # postgres:
+  #   image: postgres:16-alpine
+  #   restart: unless-stopped
+  #   environment:
+  #     - POSTGRES_DB=n8n
+  #     - POSTGRES_USER=n8n
+  #     - POSTGRES_PASSWORD=${DB_PASSWORD:-changeme}
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   networks:
+  #     - n8n-net
+
+volumes:
+  n8n_data:
+  # postgres_data:
+
+networks:
+  n8n-net:
+    driver: bridge

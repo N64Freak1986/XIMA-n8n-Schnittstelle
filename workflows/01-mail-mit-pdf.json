@@ -1,0 +1,125 @@
+{
+  "name": "01 - Mail mit PDF-Anhang",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-mail-pdf",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ content: '<html><body><h1>Formulareinreichung</h1><p>Name: ' + $json.body.vorname + ' ' + $json.body.nachname + '</p><p>Betreff: ' + $json.body.betreff + '</p><p>Eingereicht am: ' + $json.body.datum + '</p><table border=\"1\"><tr><th>Feld</th><th>Wert</th></tr>' + Object.entries($json.body).map(([k,v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('') + '</table></body></html>' }) }}",
+        "options": {}
+      },
+      "id": "prepare-html",
+      "name": "HTML vorbereiten",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://gotenberg:3000/forms/chromium/convert/html",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "files",
+              "value": "={{ $json.content }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "pdf-service",
+      "name": "PDF erzeugen (Gotenberg)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "formcycle@behoerde.example.de",
+        "toEmail": "={{ $('Formcycle Webhook').item.json.body.email }}",
+        "subject": "Ihre Formulareinreichung - {{ $('Formcycle Webhook').item.json.body.betreff }}",
+        "emailType": "text",
+        "message": "Sehr geehrte/r {{ $('Formcycle Webhook').item.json.body.vorname }} {{ $('Formcycle Webhook').item.json.body.nachname }},\n\nIhre Einreichung wurde erfolgreich verarbeitet.\n\nIm Anhang finden Sie eine PDF-Zusammenfassung.\n\nMit freundlichen Grüßen\nIhre Behörde",
+        "options": {
+          "attachments": "data"
+        }
+      },
+      "id": "send-mail",
+      "name": "E-Mail senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [900, 300],
+      "credentials": {
+        "smtp": {
+          "id": "SMTP_CREDENTIAL_ID",
+          "name": "Behörden-SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', message: 'Mail mit PDF wurde versendet' }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook": {
+      "main": [
+        [{ "node": "HTML vorbereiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTML vorbereiten": {
+      "main": [
+        [{ "node": "PDF erzeugen (Gotenberg)", "type": "main", "index": 0 }]
+      ]
+    },
+    "PDF erzeugen (Gotenberg)": {
+      "main": [
+        [{ "node": "E-Mail senden", "type": "main", "index": 0 }]
+      ]
+    },
+    "E-Mail senden": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Mail" },
+    { "name": "PDF" }
+  ]
+}

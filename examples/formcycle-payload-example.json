@@ -1,0 +1,48 @@
+{
+  "_description": "Beispiel-Payload, wie er von Formcycle per HTTP-Request an n8n gesendet wird",
+
+  "vorgangsId": "FC-2025-00001",
+  "formularId": "form_antrag_allgemein",
+  "formularName": "Allgemeiner Antrag",
+  "status": "neu",
+  "datum": "2025-01-15T10:30:00+01:00",
+
+  "vorname": "Max",
+  "nachname": "Mustermann",
+  "email": "max.mustermann@example.de",
+  "telefon": "0351 1234567",
+  "strasse": "Musterstraße 1",
+  "plz": "01067",
+  "ort": "Dresden",
+
+  "betreff": "Antrag auf Sondergenehmigung",
+  "kategorie": "Sondergenehmigung",
+  "beschreibung": "Hiermit beantrage ich eine Sondergenehmigung für...",
+  "prioritaet": "normal",
+
+  "aktenzeichen": "AZ-2025-12345",
+  "dokumenttyp": "Antrag",
+  "organisationseinheit": "Amt für Ordnung und Sicherheit",
+  "sachbearbeiter": "sachbearbeiter@behoerde.example.de",
+
+  "anlagen": [
+    {
+      "dateiname": "personalausweis_kopie.pdf",
+      "mimeType": "application/pdf",
+      "groesse": 245760
+    },
+    {
+      "dateiname": "begruendung.docx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "groesse": 51200
+    }
+  ],
+
+  "_formcycle_meta": {
+    "serverUrl": "https://formcycle.behoerde.example.de",
+    "version": "8.2.5",
+    "mandant": "Stadtverwaltung",
+    "workflowAktion": "HTTP-Request an n8n",
+    "workflowEreignis": "Nach dem Absenden"
+  }
+}

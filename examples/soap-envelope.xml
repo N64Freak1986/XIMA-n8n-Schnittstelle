@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Beispiel SOAP-Envelope für die Anbindung eines Fachverfahrens.
+  Dieses Template muss an das jeweilige Fachverfahren angepasst werden.
+
+  Verwendung in Formcycle:
+  - Im HTTP-Request Body als "Eigener Inhalt" einfügen
+  - Platzhalter [%feldname%] durch Formcycle-Variablen ersetzen
+
+  Verwendung in n8n:
+  - Im HTTP-Request Node als Body (Content-Type: text/xml)
+  - Variablen über n8n Expressions ersetzen
+-->
+<soap:Envelope
+    xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+    xmlns:fv="http://fachverfahren.behoerde.example.de/schema">
+  <soap:Header>
+    <fv:AuthHeader>
+      <fv:Username>api-user</fv:Username>
+      <fv:Password>api-password</fv:Password>
+    </fv:AuthHeader>
+  </soap:Header>
+  <soap:Body>
+    <fv:AntragEinreichen>
+      <fv:VorgangsId>12345</fv:VorgangsId>
+      <fv:Antragsteller>
+        <fv:Vorname>Max</fv:Vorname>
+        <fv:Nachname>Mustermann</fv:Nachname>
+        <fv:Email>max.mustermann@example.de</fv:Email>
+        <fv:Telefon>0351 1234567</fv:Telefon>
+      </fv:Antragsteller>
+      <fv:Antragsdaten>
+        <fv:Betreff>Beispielantrag</fv:Betreff>
+        <fv:Kategorie>Allgemein</fv:Kategorie>
+        <fv:Beschreibung>Beschreibung des Antrags</fv:Beschreibung>
+        <fv:Datum>2025-01-15</fv:Datum>
+      </fv:Antragsdaten>
+    </fv:AntragEinreichen>
+  </soap:Body>
+</soap:Envelope>
