@@ -30,12 +30,14 @@ um Formulardaten an n8n-Webhooks zu senden.
 
 ### URL-Pfade je Use-Case
 
-| Use-Case | Webhook-Pfad |
-|----------|-------------|
-| Mail mit PDF | `/webhook/formcycle-mail-pdf` |
-| DMS-Ablage | `/webhook/formcycle-dms` |
-| Fachverfahren | `/webhook/formcycle-fachverfahren` |
-| Mehrstufiger Workflow | `/webhook/formcycle-workflow` |
+| Use-Case | Webhook-Pfad | Content-Type |
+|----------|-------------|--------------|
+| Mail mit PDF | `/webhook/formcycle-mail-pdf` | `application/json` |
+| DMS-Ablage | `/webhook/formcycle-dms` | `multipart/form-data` |
+| Fachverfahren | `/webhook/formcycle-fachverfahren` | `application/json` |
+| Mehrstufiger Workflow | `/webhook/formcycle-workflow` | `application/json` |
+| KI-Textanalyse | `/webhook/formcycle-textanalyse` | `application/json` |
+| KI-Bildanalyse | `/webhook/formcycle-bildanalyse` | `multipart/form-data` |
 
 ### JSON-Body konfigurieren
 
@@ -139,6 +141,142 @@ Dafür wird ein API-Zugang benötigt:
 
 > **Hinweis:** Die genauen API-Endpunkte hängen von der Formcycle-Version
 > und Konfiguration ab. Prüfen Sie die API-Dokumentation Ihrer Installation.
+
+---
+
+---
+
+## KI-Analyse Use-Cases (UC06 & UC07)
+
+### UC06: KI-gestützte Formularfeld-Textanalyse
+
+Der Webhook `/webhook/formcycle-textanalyse` erwartet einen JSON-Body mit den
+Formularfeldern. Die n8n-KI analysiert automatisch Freitextfelder und gibt
+strukturierte Ergebnisse zurück (Kategorie, extrahierte Daten, Zusammenfassung).
+
+**Pflichtfelder im JSON-Body:**
+
+```json
+{
+  "vorgangsId": "[%$ID%]",
+  "formularId": "[%$FORM_ID%]",
+  "formularName": "[%$FORM_NAME%]",
+  "vorname": "[%vorname%]",
+  "nachname": "[%nachname%]",
+  "email": "[%email%]",
+  "betreff": "[%betreff%]",
+  "beschreibung": "[%beschreibung%]",
+  "begruendung": "[%begruendung%]",
+  "datum": "[%$TIMESTAMP%]"
+}
+```
+
+> **Tipp:** Das optionale Feld `verfuegbareKategorien` (kommagetrennte Liste)
+> erlaubt es, der KI behördenspezifische Kategorien für die Klassifizierung
+> vorzugeben, z.B. `"verfuegbareKategorien": "Baugenehmigung, Gewerbeanmeldung, ..."`.
+
+**n8n-Antwort (JSON):**
+
+```json
+{
+  "status": "ok",
+  "vorgangsId": "FC-2025-00042",
+  "analyse": {
+    "kategorie": "Sondernutzungsgenehmigung",
+    "zustaendige_stelle": "Amt für Stadtplanung",
+    "extrahierte_daten": { "personen": [], "daten": [], "orte": [], "betraege": [] },
+    "zusammenfassung": "...",
+    "vollstaendigkeit_prozent": 85,
+    "prioritaet": "normal",
+    "handlungsempfehlung": "..."
+  }
+}
+```
+
+---
+
+### UC07: KI-Dokumenten- und Bildanalyse
+
+Der Webhook `/webhook/formcycle-bildanalyse` erwartet `multipart/form-data` mit
+der hochgeladenen Datei **und** dem Formularfeld `analyseart`.
+
+#### Analyseart-Optionen
+
+| Wert `analyseart` | Beschreibung | Typische Dateiformate |
+|-------------------|--------------|----------------------|
+| `biometrie` | Prüft Passfoto auf ICAO-9303-Konformität | JPEG, PNG |
+| `rechnung` | Extrahiert strukturierte Rechnungsdaten | JPEG, PNG, PDF |
+| `dokument` | Allgemeine Dokumenterkennung & Zusammenfassung | JPEG, PNG, PDF |
+
+#### Formcycle HTTP-Request Konfiguration (multipart)
+
+1. **Request-Typ:** `multipart/form-data`
+2. **Formularfelder** als einzelne Parameter hinzufügen:
+
+| Parameter | Wert |
+|-----------|------|
+| `vorgangsId` | `[%$ID%]` |
+| `formularId` | `[%$FORM_ID%]` |
+| `analyseart` | `[%analyseart%]` *(Dropdown-Feld im Formular)* |
+| `vorname` | `[%vorname%]` |
+| `nachname` | `[%nachname%]` |
+| `email` | `[%email%]` |
+
+3. **Datei-Upload-Feld** hinzufügen:
+   - Typ: Datei
+   - Name: `data` *(muss mit n8n-Workflow übereinstimmen)*
+   - Quelle: Upload-Feld des Formulars (z.B. `[%passfoto%]` oder `[%dokument%]`)
+
+#### Hinweise zu Dateigröße und -format
+
+- Maximale Dateigröße: Einstellbar in n8n über `N8N_MAX_PAYLOAD_SIZE` (Standard: 16 MB, empfohlen: 64 MB für Bilder/PDFs)
+- Bei PDFs analysiert Claude Vision nur die erste Seite; für mehrseitige PDFs empfiehlt sich eine Vorverarbeitung
+- Unterstützte Bildformate: JPEG, PNG, GIF, WebP
+- Für optimale Biometrieergebnisse: Mindestauflösung 600×800 Pixel, unkomprimiert
+
+#### Beispiel: Formcycle-Formular mit Dropdown für Analyseart
+
+Legen Sie im Formular ein **Dropdown-Feld** `analyseart` mit folgenden Werten an:
+
+```
+biometrie  → "Passfoto prüfen (Biometrie)"
+rechnung   → "Rechnung / Beleg einreichen"
+dokument   → "Allgemeines Dokument prüfen"
+```
+
+**n8n-Antwort (JSON) – Beispiel Biometrie:**
+
+```json
+{
+  "status": "ok",
+  "vorgangsId": "FC-2025-00099",
+  "analyseart": "biometrie",
+  "analyse": {
+    "geeignet": false,
+    "gesamtbewertung": "bedingt_geeignet",
+    "kriterien": { "gesicht_frontal_sichtbar": true, "neutraler_hintergrund": false },
+    "maengel": ["Hintergrund ist nicht neutral"],
+    "empfehlung": "Bitte ein neues Foto vor neutralem Hintergrund aufnehmen."
+  }
+}
+```
+
+---
+
+## KI-Credentials in n8n einrichten
+
+Für UC06 und UC07 wird ein Anthropic API-Key benötigt:
+
+1. In n8n: **Settings** → **Credentials** → **New Credential**
+2. Typ: **HTTP Header Auth**
+3. Name: `Anthropic API Key`
+4. Header Name: `x-api-key`
+5. Header Value: `sk-ant-...` *(Ihren API-Key von console.anthropic.com)*
+
+> **Datenschutzhinweis (Behördenumfeld):** Prüfen Sie, ob die Nutzung der
+> Anthropic Claude API mit Ihren Datenschutzvorgaben vereinbar ist. Für
+> besonders schützenswerte Daten kann eine On-Premise-KI-Lösung (z.B. über
+> Ollama) als Alternative konfiguriert werden.
 
 ---
 

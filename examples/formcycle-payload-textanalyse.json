@@ -1,0 +1,58 @@
+{
+  "_description": "Beispiel-Payload für Use Case 06: KI-gestützte Formularfeld-Textanalyse. Formcycle sendet JSON-Formulardaten an den n8n Webhook. Der Workflow analysiert die Freitextfelder per KI und gibt strukturierte Ergebnisse (Kategorie, Zusammenfassung, extrahierte Daten) zurück.",
+
+  "vorgangsId": "FC-2025-00042",
+  "formularId": "form_allgemeiner_antrag",
+  "formularName": "Allgemeiner Antrag / Anliegen",
+  "status": "neu",
+  "datum": "2025-03-10T09:15:00+01:00",
+
+  "vorname": "Maria",
+  "nachname": "Beispielfrau",
+  "email": "maria.beispielfrau@example.de",
+  "telefon": "0351 9876543",
+  "strasse": "Beispielstraße 42",
+  "plz": "01069",
+  "ort": "Dresden",
+
+  "betreff": "Antrag auf Ausnahmegenehmigung für Sondernutzung öffentlicher Flächen",
+
+  "beschreibung": "Ich beantrage hiermit eine Sondernutzungsgenehmigung für die Aufstellung eines Marktständes auf dem Neumarkt in Dresden vom 15. April 2025 bis zum 20. April 2025. Der Aufbau soll täglich von 08:00 bis 18:00 Uhr stattfinden. Ich benötige eine Fläche von ca. 6 x 4 Metern. Der Stand dient dem Verkauf von regionalem Bio-Obst und Bio-Gemüse. Eine Haftpflichtversicherung mit einer Deckungssumme von 5.000.000 Euro liegt vor (Police Nr. HP-2025-11223).",
+
+  "begruendung": "Die Veranstaltung findet im Rahmen des städtischen Bio-Markts statt, der vom Stadtmarketing Dresden koordiniert wird. Ansprechpartner dort ist Herr Thomas Stadtmarkt (t.stadtmarkt@dresden.example.de). Eine vorläufige Genehmigung des Stadtmarketings liegt mir bereits vor (Ref: SM-2025-044).",
+
+  "zusatzangaben": "Ich bin seit 2018 Inhaberin des Unternehmens 'Frisches vom Feld GbR' (Steuernummer 202/123/45678). Die jährlichen Umsätze liegen unter 22.000 Euro, daher bin ich Kleinunternehmer im Sinne von § 19 UStG.",
+
+  "aktenzeichen": "",
+  "dokumenttyp": "Antrag",
+  "organisationseinheit": "Amt für Stadtplanung und Stadtentwicklung",
+  "sachbearbeiter": "",
+  "prioritaet": "normal",
+
+  "verfuegbareKategorien": "Baugenehmigung, Gewerbeanmeldung, Sondernutzungsgenehmigung, Führungszeugnis, Kfz-Zulassung, Kindergeld, Personalausweis, Ummeldung, Wohngeld, Sonstiges",
+
+  "_formcycle_meta": {
+    "serverUrl": "https://formcycle.behoerde.example.de",
+    "version": "8.2.5",
+    "mandant": "Stadtverwaltung Dresden",
+    "workflowAktion": "HTTP-Request an n8n (UC06 Textanalyse)",
+    "workflowEreignis": "Nach dem Absenden"
+  },
+
+  "_erwartetes_analyseergebnis": {
+    "_hinweis": "Dieses Feld ist nur zur Dokumentation – wird NICHT an n8n gesendet",
+    "kategorie": "Sondernutzungsgenehmigung",
+    "zustaendige_stelle": "Amt für Stadtplanung und Stadtentwicklung",
+    "extrahierte_daten": {
+      "personen": ["Maria Beispielfrau", "Thomas Stadtmarkt"],
+      "daten": ["15. April 2025", "20. April 2025", "08:00", "18:00"],
+      "orte": ["Neumarkt Dresden"],
+      "betraege": ["5.000.000 Euro (Haftpflicht)", "22.000 Euro (Jahresumsatz)"],
+      "sonstiges": ["Police Nr. HP-2025-11223", "Ref: SM-2025-044", "Steuernummer 202/123/45678"]
+    },
+    "zusammenfassung": "Antrag auf Sondernutzungsgenehmigung für einen Bio-Marktstand auf dem Dresdner Neumarkt vom 15.-20. April 2025 (6x4m, tägl. 8-18 Uhr). Haftpflichtversicherung und vorläufige Genehmigung des Stadtmarketings liegen vor.",
+    "vollstaendigkeit_prozent": 85,
+    "prioritaet": "normal",
+    "handlungsempfehlung": "Antrag an Sachbearbeitung weiterleiten. Vorläufige Genehmigung des Stadtmarketings (SM-2025-044) und Versicherungsnachweis anfordern und prüfen."
+  }
+}
