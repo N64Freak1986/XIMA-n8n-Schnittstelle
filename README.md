@@ -195,6 +195,7 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 |-------|--------------|---------------------|
 | `biometrie` | Prüft Passfoto auf ICAO-9303-Konformität | Personalausweis-, Reisepass-, Führerscheinantrag |
 | `rechnung` | Extrahiert alle Rechnungsdaten als JSON | Kostenerstattung, Fördermittelabrechnung, Beschaffung |
+| `fahrzeugschein` | Liest Zulassungsbescheinigung aus (Kennzeichen, FIN, Halter …) | KFZ-Zulassung, Umschreibung, Parkausweise |
 | `dokument` | Allgemeine Dokumenterkennung & Zusammenfassung | Vorprüfung von Antragsunterlagen, Urkundenanalyse |
 
 **Biometrie-Prüfkriterien (ICAO 9303 / EU-VO 1091/2008):**
@@ -219,6 +220,22 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 **Workflow-Template:** [`workflows/07-dokumenten-bildanalyse.json`](workflows/07-dokumenten-bildanalyse.json)
 
 **Beispiel-Payload:** [`examples/formcycle-payload-bildanalyse.json`](examples/formcycle-payload-bildanalyse.json)
+
+**Formcycle JavaScript (Frontend-Integration):** [`examples/formcycle-javascript-dokument-analyse.js`](examples/formcycle-javascript-dokument-analyse.js)
+
+**Frontend-Integrationsmuster (Felder vor Submit vorausfüllen):**
+```
+[Datei hochladen] → JS fetch → n8n KI → isValidDocument?
+                                              │
+                    ┌─────────────────────────┤
+                    ▼ true                    ▼ false
+             Felder automatisch         Fehlermeldung anzeigen
+             vorausfüllen               (Foto/Dok. neu hochladen)
+             + Erfolgsmeldung
+                    │
+                    ▼
+            [Normaler Form-Submit]
+```
 
 ---
 
@@ -256,14 +273,16 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
 │   ├── 04-mehrstufiger-workflow.json            # n8n Workflow: Statussteuerung
 │   ├── 05-statistik-controlling.json           # n8n Workflow: Statistik
 │   ├── 06-formularfelder-textanalyse.json      # n8n Workflow: KI-Textanalyse
-│   └── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse
+│   └── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi)
 ├── formcycle/
 │   └── konfiguration.md                        # Formcycle-seitige Einrichtung
 └── examples/
-    ├── soap-envelope.xml                       # SOAP-Beispiel für Fachverfahren
-    ├── formcycle-payload-example.json          # Beispiel-Payload (allgemein)
-    ├── formcycle-payload-textanalyse.json      # Beispiel-Payload für UC06
-    └── formcycle-payload-bildanalyse.json      # Beispiel-Payload für UC07
+    ├── soap-envelope.xml                        # SOAP-Beispiel für Fachverfahren
+    ├── formcycle-payload-example.json           # Beispiel-Payload (allgemein)
+    ├── formcycle-payload-textanalyse.json       # Beispiel-Payload für UC06
+    ├── formcycle-payload-bildanalyse.json       # Beispiel-Payload UC07 (Übersicht)
+    ├── formcycle-payload-fahrzeugschein.json    # Beispiel-Payload UC07 Fahrzeugschein
+    └── formcycle-javascript-dokument-analyse.js # JS für asynchrone KI-Analyse
 ```
 
 ---
@@ -314,16 +333,35 @@ die beste Balance aus Leistung und Kosten.
 4. Header Name: `x-api-key`
 5. Header Value: API-Key von [console.anthropic.com](https://console.anthropic.com)
 
-### Alternative: On-Premise KI (Datensouveränität)
+### Option B: On-Premise KI (Datensouveränität – empfohlen für Behörden)
 
-Für Behörden mit strengen Datenschutzanforderungen kann der Claude-API-Aufruf
-durch einen lokalen LLM-Endpunkt ersetzt werden:
-- [Ollama](https://ollama.ai) mit multimodalen Modellen (LLaVA, Pixtral)
-- [vLLM](https://github.com/vllm-project/vllm) für OpenAI-kompatible Endpunkte
-- Azure OpenAI oder AWS Bedrock (EU-Datenhaltung)
+Für Behörden, die keine personenbezogenen Daten an externe Cloud-Dienste
+übermitteln dürfen (DSGVO, BSI-Grundschutz), empfiehlt sich eine
+**selbst betriebene KI-Lösung**:
 
-Dazu die URL im HTTP-Request-Node auf den lokalen Endpunkt ändern und
-Prompt/Body-Format auf die jeweilige API anpassen.
+**[Ollama](https://ollama.com)** – einfachste Lösung, direkt in Docker Compose integrierbar:
+```bash
+# Im docker-compose.yml den ollama-Service aktivieren, dann:
+docker exec ollama ollama pull llama3.2-vision   # Modell laden (~8 GB)
+```
+
+Empfohlene Vision-Modelle für Dokumentenanalyse:
+
+| Modell | Qualität | RAM | Besonderheiten |
+|--------|----------|-----|----------------|
+| `llama3.2-vision` | Sehr gut | ~8 GB | Beste Wahl für Dokumente |
+| `llava:13b` | Gut | ~10 GB | Bewährt für Bildanalyse |
+| `llava:7b` | Mittel | ~6 GB | Schnell, ressourcenschonend |
+| `minicpm-v` | Gut | ~5 GB | Kompakt, Formularerkennung |
+
+**Umstellung in n8n** (HTTP-Request-Node):
+- URL: `https://api.anthropic.com/v1/messages` → `http://ollama:11434/api/chat`
+- Auth-Header entfernen (Ollama benötigt keine Authentifizierung)
+- Request-Body an Ollama-Format anpassen (Details: `formcycle/konfiguration.md`)
+
+**Weitere Optionen:**
+- [vLLM](https://github.com/vllm-project/vllm) – OpenAI-kompatible API, GPU-optimiert
+- Azure OpenAI (EU-Rechenzentrum) oder AWS Bedrock (EU-Region) – Cloud mit EU-Datenhaltung
 
 ### Empfehlungen für den Produktionsbetrieb
 

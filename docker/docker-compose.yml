@@ -73,9 +73,53 @@ services:
   #   networks:
   #     - n8n-net
 
+  # ---------------------------------------------------------------
+  # Optional: Ollama – Lokal gehostete KI für UC06 + UC07
+  # Empfohlen für Behörden mit Datenschutz-/Datensouveränitätsanforderungen.
+  # Kein Datenabfluss in Cloud-Dienste – 100 % On-Premise.
+  #
+  # Aktivierung:
+  #   1. Kommentarzeichen (#) entfernen
+  #   2. docker compose up -d
+  #   3. Modell laden:
+  #        docker exec ollama ollama pull llama3.2-vision
+  #
+  # Anschließend in n8n Workflow-Nodes URL ändern:
+  #   Von: https://api.anthropic.com/v1/messages
+  #   Auf: http://ollama:11434/api/chat
+  #   Und Request-Body an Ollama-Format anpassen (siehe konfiguration.md)
+  #
+  # Empfohlene Vision-Modelle:
+  #   llama3.2-vision  – beste Qualität für Dokumentenanalyse (11B, ~8GB RAM)
+  #   llava:13b        – bewährt für Bildanalyse (13B, ~10GB RAM)
+  #   llava:7b         – kompakt und schnell (7B, ~6GB RAM)
+  #   minicpm-v        – gut für Formularerkennung (8B, ~5GB RAM)
+  # ---------------------------------------------------------------
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   restart: unless-stopped
+  #   ports:
+  #     - "11434:11434"
+  #   environment:
+  #     - OLLAMA_KEEP_ALIVE=24h        # Modell dauerhaft im Speicher halten
+  #     - OLLAMA_MAX_LOADED_MODELS=1   # RAM-Verbrauch begrenzen
+  #   volumes:
+  #     - ollama_data:/root/.ollama
+  #   networks:
+  #     - n8n-net
+  #   # GPU-Unterstützung (NVIDIA) – für schnelle Analyse empfohlen:
+  #   # deploy:
+  #   #   resources:
+  #   #     reservations:
+  #   #       devices:
+  #   #         - driver: nvidia
+  #   #           count: 1
+  #   #           capabilities: [gpu]
+
 volumes:
   n8n_data:
   # postgres_data:
+  # ollama_data:    # Aktivieren wenn Ollama-Service eingeschaltet wird
 
 networks:
   n8n-net:

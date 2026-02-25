@@ -1,0 +1,93 @@
+{
+  "_description": "Beispiel-Payload für Use Case 07 / Analyseart 'fahrzeugschein': Formcycle sendet multipart/form-data mit dem Foto der Zulassungsbescheinigung. n8n liest alle Fahrzeugdaten aus und gibt strukturiertes JSON zurück, das in Formcycle-Feldern vorausgefüllt wird.",
+
+  "_hinweis_dateiuebertragung": "Der eigentliche Fahrzeugschein-Binary wird als multipart/form-data-Teil übertragen. Dieses JSON zeigt nur den Metadaten-Teil. Das Bild erscheint in n8n unter $binary.data.",
+
+  "_hinweis_frontend": "Bei Nutzung des Formcycle JavaScript (formcycle-javascript-dokument-analyse.js) wird die Datei asynchron (OHNE Formular-Submit) an n8n gesendet. Die zurückgegebenen Felder werden dann direkt in das Formular eingetragen.",
+
+  "vorgangsId": "FC-2025-00150",
+  "formularId": "form_kfz_zulassung",
+  "formularName": "Kfz-Zulassung / Ummeldung",
+  "status": "neu",
+  "datum": "2025-04-02T10:00:00+02:00",
+
+  "vorname": "Klaus",
+  "nachname": "Fahrzeughalter",
+  "email": "k.fahrzeughalter@example.de",
+
+  "analyseart": "fahrzeugschein",
+
+  "_formcycle_konfiguration": {
+    "_hinweis": "Formcycle HTTP-Request Aktion auf multipart/form-data stellen",
+    "contentType": "multipart/form-data",
+    "felder": [
+      { "name": "vorgangsId",  "wert": "[%$ID%]" },
+      { "name": "formularId",  "wert": "[%$FORM_ID%]" },
+      { "name": "analyseart",  "wert": "fahrzeugschein" },
+      { "name": "vorname",     "wert": "[%vorname%]" },
+      { "name": "nachname",    "wert": "[%nachname%]" },
+      { "name": "email",       "wert": "[%email%]" }
+    ],
+    "dateifelder": [
+      { "name": "data", "formcycleUploadFeld": "[%fahrzeugschein_foto%]" }
+    ]
+  },
+
+  "_formcycle_meta": {
+    "serverUrl": "https://formcycle.behoerde.example.de",
+    "version": "8.2.5",
+    "mandant": "Stadtverwaltung",
+    "workflowAktion": "HTTP-Request an n8n (UC07 Fahrzeugschein)",
+    "workflowEreignis": "Nach dem Absenden"
+  },
+
+  "_erwartete_n8n_antwort": {
+    "_hinweis": "Dieses Feld zeigt nur die erwartete KI-Antwort – wird NICHT an n8n gesendet",
+    "status": "ok",
+    "vorgangsId": "FC-2025-00150",
+    "analyseart": "fahrzeugschein",
+    "analyse": {
+      "isValidDocument": true,
+      "validationMessage": "Fahrzeugschein erfolgreich erkannt und Daten extrahiert.",
+      "dokumenttyp": "Zulassungsbescheinigung Teil I",
+      "licensePlate": "DD-KF 2025",
+      "vehicleMake": "Volkswagen",
+      "vehicleModel": "Golf 2.0 TDI Comfortline",
+      "vehicleClass": "M1",
+      "firstRegistration": "15.03.2020",
+      "vin": "WVWZZZ1KZAM000001",
+      "engineDisplacement": 1968,
+      "power": 110,
+      "fuelType": "Diesel",
+      "maxWeight": 1960,
+      "vehicleLength": null,
+      "vehicleWidth": null,
+      "vehicleHeight": null,
+      "color": "grau",
+      "ownerName": "Klaus Fahrzeughalter",
+      "ownerAddress": "Fahrzeugstraße 5, 01234 Autostadt",
+      "inspectionDate": "03.2026",
+      "validUntil": null,
+      "hinweise": []
+    }
+  },
+
+  "_javascript_feld_mapping": {
+    "_hinweis": "Entspricht dem feldMapping in formcycle-javascript-dokument-analyse.js",
+    "mapping": [
+      { "jsonKey": "licensePlate",       "formFeld": "tf_kennzeichen",               "beschreibung": "Amtliches Kennzeichen" },
+      { "jsonKey": "vehicleMake",        "formFeld": "tf_hersteller",                "beschreibung": "Fahrzeughersteller (Marke)" },
+      { "jsonKey": "vehicleModel",       "formFeld": "tf_typ_variante",              "beschreibung": "Typ / Variante / Version" },
+      { "jsonKey": "firstRegistration",  "formFeld": "tf_erstzulassung",             "beschreibung": "Datum der Erstzulassung" },
+      { "jsonKey": "vin",                "formFeld": "tf_fahrgestellnummer",         "beschreibung": "FIN / Fahrgestellnummer (17-stellig)" },
+      { "jsonKey": "engineDisplacement", "formFeld": "tf_hubraum_ccm",               "beschreibung": "Hubraum in cm³" },
+      { "jsonKey": "power",              "formFeld": "tf_leistung_kw",               "beschreibung": "Motorleistung in kW" },
+      { "jsonKey": "fuelType",           "formFeld": "tf_kraftstoffart",             "beschreibung": "Kraftstoffart (Diesel, Benzin, …)" },
+      { "jsonKey": "maxWeight",          "formFeld": "tf_zulaessiges_gesamtgewicht", "beschreibung": "Zulässiges Gesamtgewicht in kg" },
+      { "jsonKey": "color",              "formFeld": "tf_farbe",                     "beschreibung": "Farbe des Fahrzeugs" },
+      { "jsonKey": "ownerName",          "formFeld": "tf_haltername",                "beschreibung": "Name des Fahrzeughalters" },
+      { "jsonKey": "ownerAddress",       "formFeld": "tf_halteranschrift",           "beschreibung": "Anschrift des Fahrzeughalters" },
+      { "jsonKey": "inspectionDate",     "formFeld": "tf_hauptuntersuchung",         "beschreibung": "Nächste HU / AU" }
+    ]
+  }
+}

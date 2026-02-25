@@ -265,6 +265,8 @@ dokument   → "Allgemeines Dokument prüfen"
 
 ## KI-Credentials in n8n einrichten
 
+### Option A: Anthropic Cloud API (schneller Einstieg)
+
 Für UC06 und UC07 wird ein Anthropic API-Key benötigt:
 
 1. In n8n: **Settings** → **Credentials** → **New Credential**
@@ -273,10 +275,232 @@ Für UC06 und UC07 wird ein Anthropic API-Key benötigt:
 4. Header Name: `x-api-key`
 5. Header Value: `sk-ant-...` *(Ihren API-Key von console.anthropic.com)*
 
-> **Datenschutzhinweis (Behördenumfeld):** Prüfen Sie, ob die Nutzung der
-> Anthropic Claude API mit Ihren Datenschutzvorgaben vereinbar ist. Für
-> besonders schützenswerte Daten kann eine On-Premise-KI-Lösung (z.B. über
-> Ollama) als Alternative konfiguriert werden.
+> **Datenschutzhinweis:** Prüfen Sie, ob die Nutzung der Anthropic Claude API
+> mit Ihren Datenschutzvorgaben (DSGVO, BSI-Grundschutz) vereinbar ist.
+> Für Behörden mit erhöhten Datenschutzanforderungen → **Option B verwenden**.
+
+---
+
+### Option B: Lokal gehostete KI (Datensouveränität / Behördenumfeld)
+
+Für Behörden, die keine personenbezogenen Daten an externe Cloud-Dienste
+übermitteln dürfen, empfiehlt sich eine **selbst betriebene KI-Lösung**.
+
+#### Empfohlene Lösung: Ollama
+
+[Ollama](https://ollama.com) ist ein Open-Source-LLM-Server, der auf eigener
+Hardware läuft und multimodale Modelle (Text + Bild) unterstützt.
+
+**Schritt 1: Ollama zum Docker Compose Stack hinzufügen**
+
+Fügen Sie folgenden Block in `docker/docker-compose.yml` unter `services:` ein:
+
+```yaml
+ollama:
+  image: ollama/ollama:latest
+  restart: unless-stopped
+  ports:
+    - "11434:11434"
+  volumes:
+    - ollama_data:/root/.ollama
+  networks:
+    - n8n-net
+  # GPU-Unterstützung (NVIDIA) – Kommentarzeichen entfernen falls vorhanden:
+  # deploy:
+  #   resources:
+  #     reservations:
+  #       devices:
+  #         - driver: nvidia
+  #           count: 1
+  #           capabilities: [gpu]
+```
+
+Und unter `volumes:` ergänzen:
+```yaml
+  ollama_data:
+```
+
+**Schritt 2: Multimodales Modell herunterladen**
+
+Nach dem Start das gewünschte Vision-Modell laden:
+
+```bash
+# Empfohlene Modelle für Dokumentenanalyse (Vision-fähig):
+docker exec -it <ollama-container> ollama pull llama3.2-vision   # 11B – gut für Dokumente
+docker exec -it <ollama-container> ollama pull llava:13b          # bewährt für Bildanalyse
+docker exec -it <ollama-container> ollama pull minicpm-v           # kompakt, Formularerkennung
+```
+
+| Modell | Stärken | RAM-Bedarf |
+|--------|---------|-----------|
+| `llama3.2-vision` | Texterkennung, strukturierte Ausgabe | ~8 GB |
+| `llava:13b` | Bildanalyse, Objekterkennung | ~10 GB |
+| `llava:7b` | Leichtgewichtig, schnell | ~6 GB |
+| `minicpm-v` | Formularerkennung, kompakt | ~5 GB |
+
+**Schritt 3: n8n Workflow auf Ollama umstellen**
+
+In den Workflows 06 und 07: HTTP-Request-Node `KI-Textanalyse` bzw.
+`KI-Dokumentenanalyse (Claude Vision API)` öffnen und folgende Werte ändern:
+
+| Einstellung | Anthropic (Cloud) | Ollama (Lokal) |
+|-------------|-------------------|----------------|
+| **URL** | `https://api.anthropic.com/v1/messages` | `http://ollama:11434/api/chat` |
+| **Modell** | `claude-sonnet-4-6` | `llama3.2-vision` |
+| **Auth-Header** | `x-api-key: sk-ant-...` | *(kein Auth nötig)* |
+| **API-Format** | Anthropic Messages API | Ollama Chat API |
+
+**Angepasster JSON-Body für Ollama** (im HTTP-Request-Node):
+
+```json
+{
+  "model": "llama3.2-vision",
+  "stream": false,
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "={{ 'data:' + $json.mimeType + ';base64,' + $json.bildDaten }}"
+          }
+        },
+        {
+          "type": "text",
+          "text": "={{ $json.requestBody.messages[0].content[1].text }}"
+        }
+      ]
+    }
+  ]
+}
+```
+
+> **Hinweis:** Das Antwortformat von Ollama unterscheidet sich leicht von
+> Anthropic. Den Antworttext lesen Sie aus:
+> `$json.message.content` statt `$json.content[0].text`
+> Passen Sie den Code-Node `KI-Ergebnis verarbeiten` entsprechend an.
+
+**Schritt 4: Alternatives n8n Credential für Ollama**
+
+Da Ollama keine Authentifizierung benötigt, können die Credential-Felder
+leer gelassen oder das Node ohne Credential-Bindung betrieben werden.
+
+---
+
+#### Alternative: vLLM (OpenAI-kompatible API)
+
+[vLLM](https://github.com/vllm-project/vllm) bietet eine OpenAI-kompatible
+REST-API, die auf eigener Hardware läuft:
+
+```bash
+# vLLM mit Vision-Modell starten
+docker run -p 8000:8000 vllm/vllm-openai \
+  --model Qwen/Qwen2-VL-7B-Instruct \
+  --dtype float16
+```
+
+**n8n-Konfiguration für vLLM:**
+
+| Einstellung | Wert |
+|-------------|------|
+| **URL** | `http://vllm:8000/v1/chat/completions` |
+| **Modell** | `Qwen/Qwen2-VL-7B-Instruct` |
+| **Format** | OpenAI Chat Completions (identisch mit Anthropic-Format, außer dem `content`-Array) |
+
+---
+
+#### Entscheidungshilfe: Cloud vs. Lokal
+
+| Kriterium | Anthropic Cloud | Ollama (Lokal) | vLLM (Lokal) |
+|-----------|-----------------|----------------|--------------|
+| Einrichtungsaufwand | Gering | Mittel | Hoch |
+| Datenhoheit | Cloud (USA) | 100 % lokal | 100 % lokal |
+| Bildqualität | Sehr hoch | Hoch (≥7B) | Hoch (≥7B) |
+| Kosten | Pro Token | Eigene Hardware | Eigene Hardware |
+| BSI-Grundschutz-konform | Prüfen | Ja | Ja |
+| GPU erforderlich | Nein | Empfohlen | Ja |
+| Offline-fähig | Nein | Ja | Ja |
+
+---
+
+## Formcycle Frontend-Integration: Asynchrone KI-Analyse
+
+UC07 (Dokumentenanalyse) kann so konfiguriert werden, dass die KI-Analyse
+**vor dem Formular-Submit** stattfindet und die extrahierten Daten die
+Felder **automatisch vorausfüllt**.
+
+### Ablauf
+
+```
+[Nutzer lädt Datei hoch]
+         │
+         ▼ (sofortiger JS-Fetch, kein Form-Submit)
+[n8n analysiert per KI]
+         │
+         ▼
+[JavaScript mappt JSON → Formularfelder]
+         │
+         ├─── isValidDocument = true  → Felder befüllt + grüne Meldung
+         │
+         └─── isValidDocument = false → Fehlermeldung, Felder leer
+                                        (Nutzer gibt Daten manuell ein)
+         │
+         ▼
+[Nutzer prüft/korrigiert Felder]
+         │
+         ▼
+[Normaler Formular-Submit an Formcycle]
+```
+
+### Formcycle-Formular einrichten
+
+**Benötigte Elemente im Designer:**
+
+| Element | Typ | Alias / ID |
+|---------|-----|-----------|
+| Datei-Upload | Upload-Feld | `fahrzeugschein_foto` |
+| Erfolgsmeldung | Textfeld / Container | ID: `fc_success_message` |
+| Fehlermeldung | Textfeld / Container | ID: `fc_error_message` |
+| Ladeindikator | Container / Bild | ID: `fc_loading_indicator` |
+| KFZ-Kennzeichen | Eingabefeld | Alias: `tf_kennzeichen` |
+| Hersteller | Eingabefeld | Alias: `tf_hersteller` |
+| Typ / Variante | Eingabefeld | Alias: `tf_typ_variante` |
+| Fahrgestellnummer | Eingabefeld | Alias: `tf_fahrgestellnummer` |
+| ... (weitere Felder) | ... | ... |
+
+**Tipp:** Erfolgs- und Fehlermeldungs-Container initial ausblenden
+(CSS: `display: none`) – das JavaScript steuert die Sichtbarkeit.
+
+### JavaScript einbinden
+
+Das vollständige Integrationsscript finden Sie in:
+[`examples/formcycle-javascript-dokument-analyse.js`](../examples/formcycle-javascript-dokument-analyse.js)
+
+**Einbindung in Formcycle:**
+
+1. Formular im Designer öffnen
+2. Reiter **Quelltext** (oder Element vom Typ **Skript** einfügen)
+3. Inhalt der `.js`-Datei einfügen
+4. `CONFIG`-Block an das eigene Formular anpassen:
+   - `webhookUrl`: URL des n8n-Webhooks
+   - `uploadFeldAlias`: Alias des Upload-Felds
+   - `feldMapping`: JSON-Schlüssel zu Formcycle-Feldnamen mappen
+
+### Feedback-Steuerung über `isValidDocument`
+
+Alle Analysemodi in n8n geben das Feld `isValidDocument` zurück:
+
+| Analyseart | `isValidDocument = true` | `isValidDocument = false` |
+|------------|--------------------------|--------------------------|
+| `fahrzeugschein` | Fahrzeugschein erkannt | Kein/ungültiges Dokument |
+| `biometrie` | Foto geeignet | Foto ungeeignet |
+| `rechnung` | Rechnung erkannt | Kein Rechnungsdokument |
+| `dokument` | Dokument erkannt | Unlesbares Bild |
+
+Das JavaScript prüft dieses Feld und zeigt entsprechendes Feedback an –
+unabhängig vom Analysemodus kann dasselbe Script für alle Dokumenttypen
+verwendet werden (nur `CONFIG.analyseart` und `CONFIG.feldMapping` anpassen).
 
 ---
 
