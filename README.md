@@ -260,12 +260,122 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
 
 ---
 
+### 8. Fristüberwachung & Eskalationsketten
+
+**Ablauf:** Zeitgesteuert → Offene Vorgänge abrufen → Fristen prüfen → Eskalationsstufe → Benachrichtigung
+
+```
+n8n Cron (06:00 + 12:00) ──▶ Formcycle API (offene Vorgänge)
+                                      │
+                          ┌───────────▼──────────────┐
+                          │   Frist überschritten?    │
+                          └───────────┬──────────────┘
+               ┌───────────┬──────────┴──────────┐
+          1 Tag │      3 Tage │               7+ Tage │
+               ▼             ▼                       ▼
+       Erinnerung     Eskalation an           Kritische Eskalation
+    Sachbearbeitung   Vorgesetzte             an Management (🚨)
+```
+
+**Konfigurierbare Parameter:** Fristen (Tage), E-Mail-Adressen pro Eskalationsstufe, Polling-Zeiten
+
+**Workflow-Template:** [`workflows/08-fristueberwachung-eskalation.json`](workflows/08-fristueberwachung-eskalation.json)
+
+---
+
+### 9. Terminbuchung & Kalenderintegration
+
+**Ablauf:** Terminwunsch aus Formular → Verfügbarkeit prüfen → Termin anlegen → Bestätigung mit .ics
+
+```
+Formcycle Webhook ──▶ Datum/Zeit validieren ──▶ MS365 Kalender prüfen
+                                                         │
+                                        ┌────────────────┴────────────────┐
+                                   Slot frei                         Slot belegt
+                                        │                                 │
+                              Termin anlegen                   Alternativtermine
+                              (optional: Teams)                vorschlagen
+                                        │
+                              E-Mail + .ics-Datei
+                              an Antragsteller
+```
+
+**Integrationen:** Microsoft 365 Graph API (Standard), alternativ Google Calendar API
+
+**Workflow-Template:** [`workflows/09-terminbuchung-kalender.json`](workflows/09-terminbuchung-kalender.json)
+
+---
+
+### 10. Intelligentes Routing & Priorisierung
+
+**Ablauf:** Antrag eingegangen → Keyword-Analyse → Zuständige Abteilung bestimmen → Zuweisen + Benachrichtigen
+
+```
+Formcycle Webhook ──▶ Textanalyse (Keywords + Formulartyp)
+                                │
+                   Regelbasiertes Routing-Engine
+                   (8 Abteilungen vorkonfiguriert)
+                        │              │
+                   Dringend?      Normal?
+                        │              │
+              Sofortbenachrichtigung   Standardeingang
+                        │
+               Formcycle: Zuweisung aktualisieren
+```
+
+**Vorkonfigurierte Abteilungen:** Bauamt, KFZ-Zulassung, Ordnungsamt, Soziales,
+Einwohnerwesen, Gewerbeamt, Umweltamt, Allgemeiner Eingang (Fallback)
+
+**Workflow-Template:** [`workflows/10-intelligentes-routing.json`](workflows/10-intelligentes-routing.json)
+
+---
+
+### 11. Ticket-Integration (Jira / OTRS)
+
+**Ablauf:** Neuer Antrag → Ticket anlegen → Vorgangs-ID verknüpfen → Status bidirektional synchronisieren
+
+```
+Formcycle Webhook ──▶ Ticket aufbereiten ──▶ Jira / OTRS API
+                                                     │
+                                         Ticket-Key zurück
+                                                     │
+                                    Formcycle: Ticket-ID vermerken
+                                                     │
+                                    Eingangsbestätigung an Nutzer
+
+──────── Rückweg (Statusänderung im Ticketsystem): ────────
+
+Jira/OTRS Webhook ──▶ Status mappen ──▶ Formcycle: Vorgang aktualisieren
+```
+
+**Bidirektionale Synchronisation:** Statusänderungen in Jira/OTRS werden automatisch
+in den Formcycle-Vorgang übertragen. OTRS-Variante als deaktivierter Node enthalten.
+
+**Workflow-Template:** [`workflows/11-ticket-integration.json`](workflows/11-ticket-integration.json)
+
+---
+
+### Roadmap: Weitere geplante Use Cases
+
+| Nr. | Use Case | Status |
+|-----|----------|--------|
+| UC12 | Zahlungs- & Gebührenprozesse (ePayBL-Integration) | Geplant |
+| UC13 | Monitoring-Dashboard (Grafana/Metabase-Anbindung) | Geplant |
+| UC14 | Automatische Aktenanlage & Metadaten-Klassifizierung | Geplant |
+| UC15 | Bürger-Statusportal (Self-Service Status-Abfrage) | Geplant |
+| UC16 | CRM-Integration (Bürger-/Kontaktdatenbank) | Geplant |
+| UC17 | NLP-Auswertung & Themen-Clustering (Feedback-Analyse) | Geplant |
+
+> Beiträge willkommen! Issues und Pull Requests auf GitHub.
+
+---
+
 ## Projektstruktur
 
 ```
 ├── README.md                                   # Diese Datei
 ├── docker/
-│   └── docker-compose.yml                      # n8n + Gotenberg (PDF) Setup
+│   └── docker-compose.yml                      # n8n + Gotenberg + Ollama Setup
 ├── workflows/
 │   ├── 01-mail-mit-pdf.json                    # n8n Workflow: Mail mit PDF
 │   ├── 02-dms-ablage.json                      # n8n Workflow: DMS-Ablage
@@ -273,7 +383,11 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
 │   ├── 04-mehrstufiger-workflow.json            # n8n Workflow: Statussteuerung
 │   ├── 05-statistik-controlling.json           # n8n Workflow: Statistik
 │   ├── 06-formularfelder-textanalyse.json      # n8n Workflow: KI-Textanalyse
-│   └── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi)
+│   ├── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi)
+│   ├── 08-fristueberwachung-eskalation.json    # n8n Workflow: Fristmanagement
+│   ├── 09-terminbuchung-kalender.json          # n8n Workflow: Terminbuchung (MS365)
+│   ├── 10-intelligentes-routing.json           # n8n Workflow: Routing & Priorisierung
+│   └── 11-ticket-integration.json             # n8n Workflow: Jira/OTRS-Anbindung
 ├── formcycle/
 │   └── konfiguration.md                        # Formcycle-seitige Einrichtung
 └── examples/
@@ -282,7 +396,9 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
     ├── formcycle-payload-textanalyse.json       # Beispiel-Payload für UC06
     ├── formcycle-payload-bildanalyse.json       # Beispiel-Payload UC07 (Übersicht)
     ├── formcycle-payload-fahrzeugschein.json    # Beispiel-Payload UC07 Fahrzeugschein
-    └── formcycle-javascript-dokument-analyse.js # JS für asynchrone KI-Analyse
+    ├── formcycle-javascript-dokument-analyse.js # JS für asynchrone KI-Analyse (UC07)
+    ├── formcycle-payload-terminbuchung.json     # Beispiel-Payload UC09
+    └── formcycle-payload-routing.json           # Beispiel-Payload UC10
 ```
 
 ---

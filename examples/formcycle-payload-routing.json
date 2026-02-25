@@ -1,0 +1,49 @@
+{
+  "_description": "Beispiel-Payload für Use Case 10 / Intelligentes Routing: Formcycle sendet neuen Antrag an n8n. n8n analysiert Keywords + Formulartyp, bestimmt die zuständige Abteilung und weist den Vorgang automatisch zu.",
+
+  "vorgangsId": "FC-2025-00350",
+  "formularName": "Allgemeine Anfrage & Beschwerde",
+  "formularTyp": "beschwerde",
+
+  "vorname": "Peter",
+  "nachname": "Bürger",
+  "email": "p.buerger@example.de",
+  "telefon": "0351 / 11223",
+
+  "betreff": "Lärmbeschwerden durch Baustelle Hauptstraße",
+  "beschreibung": "Seit mehreren Wochen werden in der Hauptstraße 15 Bauarbeiten durchgeführt, die bereits ab 06:00 Uhr beginnen. Der Lärm ist für die Anwohner unzumutbar und verstößt gegen die Ruhezeiten. Ich bitte das Ordnungsamt um Überprüfung.",
+  "anliegen": "Überprüfung der Baustellenzeiten und Einhaltung der Lärmschutzvorschriften",
+  "freitext": "Die Baufirma ist: Muster-Bau GmbH",
+  "prioritaet": "hoch",
+  "dringend": "ja",
+
+  "_formcycle_aktion": {
+    "typ": "HTTP-Request",
+    "methode": "POST",
+    "contentType": "application/json",
+    "url": "https://n8n.behoerde.example.de/webhook/formcycle-routing"
+  },
+
+  "_erwartete_n8n_antwort": {
+    "status": "ok",
+    "vorgangsId": "FC-2025-00350",
+    "routing": {
+      "abteilung": "Sicherheit & Ordnung",
+      "emailZiel": "ordnungsamt@behoerde.example.de",
+      "matchScore": 14,
+      "keywordTreffer": ["lärm", "ruhestörung", "verstoß"],
+      "prioritaet": "hoch",
+      "routingDatum": "2025-04-02T10:15:30.000Z"
+    }
+  },
+
+  "_routing_erklaerung": {
+    "hinweis": "Das Routing-System wertet folgende Signale aus:",
+    "formularTyp_match": "beschwerde → Sicherheit & Ordnung (Score: +10)",
+    "keyword_lärm": "gefunden → +2",
+    "keyword_ruhestörung": "gefunden → +2",
+    "keyword_verstoß": "gefunden → +2",
+    "gesamt_score": 16,
+    "prioritaet_hoch_weil": "dringend=ja gesetzt"
+  }
+}

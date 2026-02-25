@@ -1,0 +1,244 @@
+{
+  "name": "11 - Ticket-Integration (Jira / OTRS)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger-formcycle",
+      "name": "Formcycle → Ticket anlegen",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-status-update",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger-ticketsystem",
+      "name": "Ticketsystem → Status-Update",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ticket-Daten aus dem Formcycle-Payload aufbereiten\nconst body = $input.item.json.body || $input.item.json;\n\n// Priorität aus Formcycle-Feld oder Formulartyp ableiten\nconst prioritaetMap = { 'hoch': 'High', 'normal': 'Medium', 'niedrig': 'Low', 'kritisch': 'Highest' };\nconst prioritaetRoh = (body.prioritaet || 'normal').toLowerCase();\nconst jiraPrioritaet = prioritaetMap[prioritaetRoh] || 'Medium';\n\n// Ticket-Typ aus Formulartyp ableiten\nconst ticketTypMap = {\n  'beschwerde':  'Bug',\n  'antrag':      'Task',\n  'anfrage':     'Story',\n  'fehler':      'Bug',\n  'wunsch':      'Story'\n};\nconst formularTyp = (body.formularTyp || '').toLowerCase();\nconst jiraTicketTyp = ticketTypMap[formularTyp] || 'Task';\n\nconst beschreibung = [\n  `*Antragsteller:* ${body.vorname || ''} ${body.nachname || ''}`,\n  `*E-Mail:* ${body.email || ''}`,\n  `*Telefon:* ${body.telefon || 'nicht angegeben'}`,\n  `*Formular:* ${body.formularName || ''}`,\n  `*Vorgangs-ID Formcycle:* ${body.vorgangsId || ''}`,\n  `*Eingangsdatum:* ${new Date().toLocaleDateString('de-DE')}`,\n  '',\n  '*Beschreibung / Anliegen:*',\n  body.beschreibung || body.anliegen || body.freitext || '(keine Beschreibung angegeben)'\n].join('\\n');\n\nreturn [{\n  json: {\n    vorgangsId:    body.vorgangsId || '',\n    formularName:  body.formularName || '',\n    email:         body.email || '',\n    jira: {\n      projektSchluessel: 'BUERGER',  // ← Jira-Projekt-Key anpassen\n      zusammenfassung:   body.betreff || `${body.formularName}: ${body.nachname}, ${body.vorname}`,\n      beschreibung,\n      ticketTyp:    jiraTicketTyp,\n      prioritaet:   jiraPrioritaet,\n      labels:       [body.formularTyp || 'antrag', 'formcycle'].filter(Boolean)\n    }\n  }\n}];"
+      },
+      "id": "ticket-daten-aufbereiten",
+      "name": "Ticket-Daten aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jira.behoerde.example.de/rest/api/3/issue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Basic {{ Buffer.from($credentials.jiraApi.email + ':' + $credentials.jiraApi.apiToken).toString('base64') }}" },
+            { "name": "Content-Type",  "value": "application/json" },
+            { "name": "Accept",        "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  fields: {\n    project: { key: $json.jira.projektSchluessel },\n    summary: $json.jira.zusammenfassung,\n    description: {\n      type: 'doc',\n      version: 1,\n      content: [{ type: 'paragraph', content: [{ type: 'text', text: $json.jira.beschreibung }] }]\n    },\n    issuetype: { name: $json.jira.ticketTyp },\n    priority:  { name: $json.jira.prioritaet },\n    labels:    $json.jira.labels\n  }\n}) }}",
+        "options": {}
+      },
+      "id": "jira-ticket-erstellen",
+      "name": "Jira: Ticket anlegen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "JIRA_CREDENTIAL_ID",
+          "name": "Jira API Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://otrs.behoerde.example.de/otrs/nph-genericinterface.pl/Webservice/FormcycleConnector/Ticket",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type",  "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  UserLogin: '{{ $credentials.otrsApi.login }}',\n  Password:  '{{ $credentials.otrsApi.password }}',\n  Ticket: {\n    Title:        $json.jira.zusammenfassung,\n    Queue:        'Eingang',\n    State:        'new',\n    Priority:     $json.jira.prioritaet === 'High' ? '2 high' : '3 normal',\n    CustomerUser: $json.email\n  },\n  Article: {\n    Subject: $json.jira.zusammenfassung,\n    Body:    $json.jira.beschreibung,\n    Charset: 'utf-8',\n    MimeType: 'text/plain'\n  },\n  DynamicField: [\n    { Name: 'FormcycleVorgangsId', Value: $json.vorgangsId }\n  ]\n}) }}",
+        "options": {}
+      },
+      "id": "otrs-ticket-erstellen",
+      "name": "OTRS: Ticket anlegen (Alternative)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 400],
+      "disabled": true,
+      "notes": "Alternative zu Jira. Node aktivieren und Jira-Node deaktivieren um OTRS zu nutzen."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Jira-Ticket-ID aus Antwort extrahieren und Link aufbauen\nconst ticketDaten = $('Ticket-Daten aufbereiten').item.json;\nconst jiraAntwort = $input.item.json;\n\nconst ticketId  = jiraAntwort.id  || jiraAntwort.ticketid  || 'unbekannt';\nconst ticketKey = jiraAntwort.key || jiraAntwort.ticketkey || ticketId;\nconst ticketUrl = `https://jira.behoerde.example.de/browse/${ticketKey}`;\n\nreturn [{\n  json: {\n    ...ticketDaten,\n    ticketId,\n    ticketKey,\n    ticketUrl,\n    erstelltAm: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "ticket-id-extrahieren",
+      "name": "Ticket-ID extrahieren",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'weitergeleitet', kommentar: 'Ticket angelegt: ' + $json.ticketKey + ' – ' + $json.ticketUrl, ticketId: $json.ticketId, ticketKey: $json.ticketKey, ticketUrl: $json.ticketUrl }) }}",
+        "options": {}
+      },
+      "id": "formcycle-ticket-vermerken",
+      "name": "Formcycle: Ticket-ID vermerken",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.email }}",
+        "subject": "={{ 'Ihr Anliegen wurde aufgenommen – Ticket ' + $json.ticketKey }}",
+        "emailFormat": "html",
+        "html": "={{ '<h2>Ihr Anliegen wurde aufgenommen</h2><p>Vielen Dank für Ihren Antrag. Wir haben Ihr Anliegen unter folgender Ticketnummer erfasst:</p><p style=\"font-size:1.4em;font-weight:bold\">' + $json.ticketKey + '</p><p>Sie können den Bearbeitungsstand unter folgender Adresse verfolgen:</p><p><a href=\"' + $json.ticketUrl + '\">' + $json.ticketUrl + '</a></p><p>Ihre Vorgangs-ID im Formcycle-System: <strong>' + $json.vorgangsId + '</strong></p><p>Wir werden uns so schnell wie möglich bei Ihnen melden.</p>' }}",
+        "options": {}
+      },
+      "id": "email-eingangsbestaetigung",
+      "name": "Eingangsbestätigung an Antragsteller",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', vorgangsId: $json.vorgangsId, ticketKey: $json.ticketKey, ticketUrl: $json.ticketUrl }) }}"
+      },
+      "id": "respond-formcycle",
+      "name": "Antwort an Formcycle (Ticket-Key)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Status-Update vom Ticketsystem → Formcycle Status synchronisieren\n// Wird aufgerufen wenn sich ein Ticket in Jira/OTRS ändert (Webhook)\nconst body = $input.item.json.body || $input.item.json;\n\n// Jira/OTRS-Status auf Formcycle-Status mappen\nconst statusMap = {\n  'In Progress':   'in_bearbeitung',\n  'In Bearbeitung': 'in_bearbeitung',\n  'Open':           'offen',\n  'Offen':          'offen',\n  'Done':           'erledigt',\n  'Resolved':       'erledigt',\n  'Closed':         'abgeschlossen',\n  'Rejected':       'abgelehnt',\n  'Waiting':        'wartend_auf_rueckmeldung',\n  'Pending Reminder': 'wartend_auf_rueckmeldung'\n};\n\nconst ticketStatus  = body.issue?.fields?.status?.name || body.Ticket?.State || '';\nconst formcycleStatus = statusMap[ticketStatus] || 'in_bearbeitung';\n\n// Vorgangs-ID aus Custom-Field oder Beschreibung extrahieren\nconst vorgangsId = body.issue?.fields?.customfield_vorgangsid\n  || body.Ticket?.FormcycleVorgangsId\n  || (body.issue?.fields?.description?.content?.[0]?.content\n      ?.find(c => c.text?.includes('Vorgangs-ID'))?.text?.match(/FC-[\\w-]+/)?.[0])\n  || '';\n\nconst ticketKey    = body.issue?.key || body.Ticket?.TicketNumber || '';\nconst kommentar    = body.comment?.body?.content?.[0]?.content?.[0]?.text || body.Article?.Body || '';\nconst bearbeiterIn = body.user?.displayName || body.Ticket?.Owner || '';\n\nreturn [{\n  json: {\n    vorgangsId,\n    ticketKey,\n    ticketStatus,\n    formcycleStatus,\n    kommentar,\n    bearbeiterIn,\n    zeitstempel: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "status-mapping",
+      "name": "Ticket-Status → Formcycle-Status mappen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "1",
+              "leftValue": "={{ $json.vorgangsId }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEquals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "vorgangsid-bekannt",
+      "name": "Vorgangs-ID bekannt?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 600]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: $json.formcycleStatus, kommentar: 'Ticket ' + $json.ticketKey + ': ' + $json.ticketStatus + ($json.kommentar ? ' – ' + $json.kommentar.substring(0, 200) : ''), bearbeiterIn: $json.bearbeiterIn }) }}",
+        "options": {}
+      },
+      "id": "formcycle-status-sync",
+      "name": "Formcycle: Status aktualisieren",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 560]
+    }
+  ],
+  "connections": {
+    "Formcycle → Ticket anlegen": {
+      "main": [[{ "node": "Ticket-Daten aufbereiten", "type": "main", "index": 0 }]]
+    },
+    "Ticket-Daten aufbereiten": {
+      "main": [[{ "node": "Jira: Ticket anlegen", "type": "main", "index": 0 }]]
+    },
+    "Jira: Ticket anlegen": {
+      "main": [[{ "node": "Ticket-ID extrahieren", "type": "main", "index": 0 }]]
+    },
+    "Ticket-ID extrahieren": {
+      "main": [[{ "node": "Formcycle: Ticket-ID vermerken", "type": "main", "index": 0 }]]
+    },
+    "Formcycle: Ticket-ID vermerken": {
+      "main": [[{ "node": "Eingangsbestätigung an Antragsteller", "type": "main", "index": 0 }]]
+    },
+    "Eingangsbestätigung an Antragsteller": {
+      "main": [[{ "node": "Antwort an Formcycle (Ticket-Key)", "type": "main", "index": 0 }]]
+    },
+    "Ticketsystem → Status-Update": {
+      "main": [[{ "node": "Ticket-Status → Formcycle-Status mappen", "type": "main", "index": 0 }]]
+    },
+    "Ticket-Status → Formcycle-Status mappen": {
+      "main": [[{ "node": "Vorgangs-ID bekannt?", "type": "main", "index": 0 }]]
+    },
+    "Vorgangs-ID bekannt?": {
+      "main": [
+        [{ "node": "Formcycle: Status aktualisieren", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Jira" },
+    { "name": "OTRS" },
+    { "name": "Ticketsystem" },
+    { "name": "Status-Sync" }
+  ]
+}
