@@ -502,6 +502,20 @@ Das JavaScript prüft dieses Feld und zeigt entsprechendes Feedback an –
 unabhängig vom Analysemodus kann dasselbe Script für alle Dokumenttypen
 verwendet werden (nur `CONFIG.analyseart` und `CONFIG.feldMapping` anpassen).
 
+### Hinweis: `isValidDocument` vs. `isValidRegistrationDocument`
+
+Workflow **07b** (LangChain) gibt `isValidRegistrationDocument` zurück
+(Name wie im Structured Output Parser definiert). Der Code-Node im Workflow
+ergänzt automatisch `isValidDocument` als Alias:
+
+```javascript
+// Im Workflow 07b automatisch ergänzt:
+analyse.isValidDocument = analyse.isValidRegistrationDocument;
+```
+
+Das Formcycle-JavaScript (`formcycle-javascript-dokument-analyse.js`) prüft
+`isValidDocument` – es ist deshalb mit **beiden** Workflow-Varianten kompatibel.
+
 ---
 
 ## Netzwerk-Checkliste

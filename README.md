@@ -211,13 +211,85 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 - Gesamt-, Netto-, MwSt.-Betrag
 - Rechnungsdatum, Fälligkeitsdatum, Bankverbindung (IBAN/BIC)
 
-**Benötigte Komponenten:**
+**Benötigte Komponenten (Variante A – HTTP Request):**
 - Formcycle: HTTP-Request mit `multipart/form-data` (Formularfelder + Datei-Upload)
 - n8n: Webhook-Node, Code-Nodes (Prompt je Analyseart), Switch-Node (Routing), HTTP-Request-Node (Claude Vision API)
 - KI-Dienst: [Anthropic Claude API](https://console.anthropic.com) mit Vision-Fähigkeit (`claude-sonnet-4-6`)
 - n8n-Konfiguration: `N8N_MAX_PAYLOAD_SIZE=64` (für Bild-Uploads bis 64 MB)
 
 **Workflow-Template:** [`workflows/07-dokumenten-bildanalyse.json`](workflows/07-dokumenten-bildanalyse.json)
+
+---
+
+#### Variante B: LangChain / Information Extractor (UC07b)
+
+Eleganterer Ansatz über n8n's native LangChain-Integration – entspricht dem
+Muster des gezeigten Produktiv-Workflows (Screenshot-Referenz):
+
+```
+Formcycle Webhook
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│  Information Extractor                  │◄── Azure OpenAI Chat Model (gpt-4o)
+│  "Fahrzeugschein-Daten extrahieren"     │◄── Structured Output Parser (JSON Schema)
+└─────────────────────────────────────────┘
+      │  Strukturiertes JSON (isValidRegistrationDocument + alle Felder)
+      ▼
+  Ergebnis normalisieren (Code)
+      │
+      ▼
+  Respond to Webhook → Formcycle JavaScript
+```
+
+**Vorteile gegenüber Variante A:**
+- Kein manuelles JSON-Parsing nötig – Structured Output Parser erzwingt das Schema
+- Kürzerer Workflow (4 Nodes statt 9)
+- `required: ["isValidRegistrationDocument"]` verhindert malformte Antworten
+- Einfachere Erweiterung um weitere Extraktionsfelder
+
+**Vollständiges JSON-Schema** (Structured Output Parser):
+
+| Feld | Typ | Beschreibung |
+|------|-----|-------------|
+| `isValidRegistrationDocument` | boolean | **required** – steuert Formcycle-Feedback |
+| `licensePlate` | string | Kennzeichen |
+| `vehicleMake` | string | Hersteller |
+| `vehicleModel` | string | Typ/Variante/Version |
+| `vin` | string | Fahrgestellnummer (17-stellig) |
+| `firstRegistration` | string | Erstzulassung DD.MM.YYYY |
+| `ownerName` | string | Name des Halters |
+| `ownerAddress` | string | Anschrift des Halters |
+| `engineDisplacement` | string | Hubraum in cm³ |
+| `power` | string | Leistung in kW |
+| `fuelType` | string | Kraftstoffart |
+| `maxWeight` | string | Zulässiges Gesamtgewicht in kg |
+| `vehicleLength` | string | **Fahrzeuglänge in Millimetern** |
+| `vehicleWidth` | string | **Fahrzeugbreite in Millimetern** |
+| `vehicleHeight` | string | **Fahrzeughöhe in Millimetern** |
+| `color` | string | Fahrzeugfarbe |
+| `inspectionDate` | string | Nächste HU/AU MM.YYYY |
+| `validationMessage` | string | Fehlerbeschreibung wenn ungültig |
+
+**Benötigte Komponenten (Variante B – LangChain):**
+- n8n mit `@n8n/n8n-nodes-langchain` (Standard ab n8n v1.x)
+- Azure OpenAI Credential (Deployment: `gpt-4o` oder `gpt-4-vision`)
+- **Alternativ:** Andere multimodale Modelle (Anthropic, Google Gemini) als Drop-in-Ersatz
+
+**Vergleich beider Varianten:**
+
+| | Variante A (07.json) | Variante B (07b.json) |
+|--|--|--|
+| KI-Dienst | Anthropic Claude (HTTP) | Azure OpenAI / beliebig |
+| Analyse-Modi | 4 (biometrie, rechnung, fahrzeugschein, dokument) | 1 (fahrzeugschein) |
+| Schema-Enforcement | Prompt-basiert | Structured Output Parser |
+| n8n LangChain nötig | Nein | Ja |
+| Erweiterbarkeit | Switch-Node für neue Modi | Neuer Schema-Eintrag |
+| Lokal (Ollama) | Ja (URL tauschen) | Ja (Ollama LangChain Node) |
+
+**Workflow-Templates:**
+- [`workflows/07-dokumenten-bildanalyse.json`](workflows/07-dokumenten-bildanalyse.json) – Variante A: HTTP Request (Anthropic, 4 Analysemodi)
+- [`workflows/07b-fahrzeugschein-langchain.json`](workflows/07b-fahrzeugschein-langchain.json) – Variante B: LangChain Information Extractor (Azure OpenAI)
 
 **Beispiel-Payload:** [`examples/formcycle-payload-bildanalyse.json`](examples/formcycle-payload-bildanalyse.json)
 
@@ -383,7 +455,8 @@ in den Formcycle-Vorgang übertragen. OTRS-Variante als deaktivierter Node entha
 │   ├── 04-mehrstufiger-workflow.json            # n8n Workflow: Statussteuerung
 │   ├── 05-statistik-controlling.json           # n8n Workflow: Statistik
 │   ├── 06-formularfelder-textanalyse.json      # n8n Workflow: KI-Textanalyse
-│   ├── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi)
+│   ├── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi, HTTP)
+│   ├── 07b-fahrzeugschein-langchain.json       # n8n Workflow: LangChain Information Extractor
 │   ├── 08-fristueberwachung-eskalation.json    # n8n Workflow: Fristmanagement
 │   ├── 09-terminbuchung-kalender.json          # n8n Workflow: Terminbuchung (MS365)
 │   ├── 10-intelligentes-routing.json           # n8n Workflow: Routing & Priorisierung
