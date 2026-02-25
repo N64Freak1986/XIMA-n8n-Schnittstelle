@@ -1,0 +1,240 @@
+{
+  "name": "07 - Dokumenten- und Bildanalyse mit KI",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-bildanalyse",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook (multipart)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Binärdaten aus dem Webhook extrahieren und Analyse-Metadaten aufbereiten\n// Formcycle sendet die Datei als multipart/form-data\nconst body = $input.item.json.body || $input.item.json;\nconst binaryData = $input.item.binary || {};\n\n// Ersten Binary-Schlüssel ermitteln (Formcycle Datei-Upload-Feld)\nconst binaryKeys = Object.keys(binaryData);\nconst binaryKey = binaryKeys[0] || null;\nconst binary = binaryKey ? binaryData[binaryKey] : null;\n\n// Binärdaten kodieren\nconst bildDaten = binary?.data || '';\nconst mimeType = binary?.mimeType || 'image/jpeg';\nconst dateiname = binary?.fileName || body.dateiname || 'unbekannt';\n\n// Analyseart aus dem Formularfeld lesen\nconst analyseart = (body.analyseart || 'dokument').toLowerCase();\n\nreturn [{\n  json: {\n    vorgangsId: body.vorgangsId,\n    formularName: body.formularName,\n    email: body.email,\n    analyseart,\n    bildDaten,\n    mimeType,\n    dateiname,\n    hatBildDaten: bildDaten.length > 0\n  }\n}];"
+      },
+      "id": "bilddaten-vorbereiten",
+      "name": "Bilddaten & Metadaten vorbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.analyseart }}",
+                    "rightValue": "biometrie",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputName": "Biometrie"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.analyseart }}",
+                    "rightValue": "rechnung",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputName": "Rechnung"
+            }
+          ]
+        },
+        "fallbackOutput": "extra",
+        "options": {}
+      },
+      "id": "analyseart-routing",
+      "name": "Analyseart-Routing",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prompt und Request für Biometrie-Prüfung (ICAO 9303 Standard) aufbauen\nconst d = $input.item.json;\n\nconst prompt = `Du bist ein Experte für biometrische Passfotos gemäß ICAO 9303 Standard und EU-Verordnung (EG) 1091/2008. Analysiere das Bild und antworte ausschließlich mit gültigem JSON ohne Markdown-Codeblöcke.\n\nPrüfe alle Kriterien und erstelle dein Ergebnis in genau diesem Format:\n{\n  \"geeignet\": true,\n  \"gesamtbewertung\": \"geeignet\",\n  \"kriterien\": {\n    \"gesicht_frontal_sichtbar\": true,\n    \"augen_geoeffnet_sichtbar\": true,\n    \"neutraler_ausdruck\": true,\n    \"mund_geschlossen\": true,\n    \"keine_kopfbedeckung\": true,\n    \"keine_sonnenbrille\": true,\n    \"gleichmaessige_beleuchtung\": true,\n    \"keine_schatten_im_gesicht\": true,\n    \"neutraler_hintergrund\": true,\n    \"bildschaerfe_ausreichend\": true,\n    \"bildausschnitt_korrekt\": true,\n    \"keine_roten_augen\": true\n  },\n  \"maengel\": [],\n  \"empfehlung\": \"Das Foto entspricht den biometrischen Anforderungen für Ausweisdokumente.\"\n}`;\n\nreturn [{\n  json: {\n    vorgangsId: d.vorgangsId,\n    analyseart: 'biometrie',\n    email: d.email,\n    requestBody: {\n      model: 'claude-sonnet-4-6',\n      max_tokens: 1024,\n      messages: [{\n        role: 'user',\n        content: d.hatBildDaten ? [\n          {\n            type: 'image',\n            source: {\n              type: 'base64',\n              media_type: d.mimeType,\n              data: d.bildDaten\n            }\n          },\n          { type: 'text', text: prompt }\n        ] : prompt\n      }]\n    }\n  }\n}];"
+      },
+      "id": "biometrie-prompt",
+      "name": "Prompt: Biometrie-Prüfung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prompt und Request für Rechnungsdaten-Extraktion aufbauen\nconst d = $input.item.json;\n\nconst prompt = `Du bist ein Experte für die automatisierte Verarbeitung von Rechnungen und Belegen. Analysiere das Dokument und extrahiere alle relevanten Daten. Antworte ausschließlich mit gültigem JSON ohne Markdown-Codeblöcke.\n\nExtrahiere alle vorhandenen Informationen in genau diesem Format:\n{\n  \"dokumenttyp\": \"Rechnung\",\n  \"rechnungsaussteller\": {\n    \"name\": \"\",\n    \"strasse\": \"\",\n    \"plz\": \"\",\n    \"ort\": \"\",\n    \"land\": \"Deutschland\",\n    \"ust_id\": \"\",\n    \"steuernummer\": \"\"\n  },\n  \"rechnungsempfaenger\": {\n    \"name\": \"\",\n    \"strasse\": \"\",\n    \"plz\": \"\",\n    \"ort\": \"\"\n  },\n  \"rechnungsdatum\": \"\",\n  \"rechnungsnummer\": \"\",\n  \"leistungszeitraum\": \"\",\n  \"positionen\": [\n    {\n      \"bezeichnung\": \"\",\n      \"menge\": 1,\n      \"einheit\": \"Stk.\",\n      \"einzelpreis_netto\": 0.00,\n      \"mwst_satz\": 19,\n      \"gesamtpreis_netto\": 0.00\n    }\n  ],\n  \"nettobetrag\": 0.00,\n  \"mwst_betrag\": 0.00,\n  \"gesamtbetrag_brutto\": 0.00,\n  \"waehrung\": \"EUR\",\n  \"zahlungsbedingungen\": \"\",\n  \"faelligkeitsdatum\": \"\",\n  \"bankverbindung\": {\n    \"iban\": \"\",\n    \"bic\": \"\",\n    \"bank\": \"\"\n  },\n  \"bestellreferenz\": \"\",\n  \"lesbarkeit\": \"gut\",\n  \"hinweise\": []\n}`;\n\nreturn [{\n  json: {\n    vorgangsId: d.vorgangsId,\n    analyseart: 'rechnung',\n    email: d.email,\n    requestBody: {\n      model: 'claude-sonnet-4-6',\n      max_tokens: 2048,\n      messages: [{\n        role: 'user',\n        content: d.hatBildDaten ? [\n          {\n            type: 'image',\n            source: {\n              type: 'base64',\n              media_type: d.mimeType,\n              data: d.bildDaten\n            }\n          },\n          { type: 'text', text: prompt }\n        ] : prompt\n      }]\n    }\n  }\n}];"
+      },
+      "id": "rechnungs-prompt",
+      "name": "Prompt: Rechnungs-Extraktion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prompt und Request für allgemeine Dokumentenerkennung aufbauen\nconst d = $input.item.json;\n\nconst prompt = `Du bist ein Experte für Dokumentenklassifizierung und -analyse in einer deutschen Behörde. Analysiere das Dokument und extrahiere die wichtigsten Informationen. Antworte ausschließlich mit gültigem JSON ohne Markdown-Codeblöcke.\n\nKlassifiziere und analysiere das Dokument in genau diesem Format:\n{\n  \"dokumenttyp\": \"\",\n  \"dokumentkategorie\": \"\",\n  \"ausstellendes_amt\": \"\",\n  \"ausstellungsdatum\": \"\",\n  \"gueltigkeitsdatum\": \"\",\n  \"beteiligte_personen\": [\n    { \"rolle\": \"\", \"name\": \"\", \"geburtsdatum\": \"\", \"adresse\": \"\" }\n  ],\n  \"beteiligte_organisationen\": [\n    { \"rolle\": \"\", \"name\": \"\", \"adresse\": \"\" }\n  ],\n  \"wichtigste_inhalte\": [],\n  \"relevante_daten_fristen\": [],\n  \"aktenzeichen\": \"\",\n  \"zusammenfassung\": \"\",\n  \"handlungsbedarf\": \"\",\n  \"schluesselwoerter\": [],\n  \"vertrauensniveau\": \"hoch\",\n  \"lesbarkeit\": \"gut\"\n}`;\n\nreturn [{\n  json: {\n    vorgangsId: d.vorgangsId,\n    analyseart: 'dokument',\n    email: d.email,\n    requestBody: {\n      model: 'claude-sonnet-4-6',\n      max_tokens: 1536,\n      messages: [{\n        role: 'user',\n        content: d.hatBildDaten ? [\n          {\n            type: 'image',\n            source: {\n              type: 'base64',\n              media_type: d.mimeType,\n              data: d.bildDaten\n            }\n          },\n          { type: 'text', text: prompt }\n        ] : prompt\n      }]\n    }\n  }\n}];"
+      },
+      "id": "dokument-prompt",
+      "name": "Prompt: Dokumentenerkennung",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 600]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $credentials.anthropicApi.apiKey }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {}
+      },
+      "id": "claude-vision-api",
+      "name": "KI-Dokumentenanalyse (Claude Vision API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude Vision Antwort parsen und Ergebnis strukturieren\nconst vorNode = $('Prompt: Biometrie-Prüfung').item?.json ||\n                $('Prompt: Rechnungs-Extraktion').item?.json ||\n                $('Prompt: Dokumentenerkennung').item?.json || {};\n\nconst vorgangsId = vorNode.vorgangsId;\nconst analyseart = vorNode.analyseart;\nconst email = vorNode.email;\n\nconst antwortText = $input.item.json.content?.[0]?.text || '';\n\nlet analyse = {};\ntry {\n  const jsonMatch = antwortText.match(/\\{[\\s\\S]*\\}/);\n  analyse = JSON.parse(jsonMatch ? jsonMatch[0] : antwortText);\n} catch (e) {\n  analyse = {\n    fehler: 'JSON-Parsing fehlgeschlagen',\n    rohAntwort: antwortText.substring(0, 500)\n  };\n}\n\n// Analyseart-spezifischen Statuskommentar erstellen\nlet statusKommentar = '';\nif (analyseart === 'biometrie') {\n  const bewertung = analyse.gesamtbewertung || (analyse.geeignet ? 'geeignet' : 'ungeeignet');\n  const maengel = analyse.maengel?.length > 0 ? ` Mängel: ${analyse.maengel.join(', ')}` : '';\n  statusKommentar = `Biometrie-Prüfung: ${bewertung}.${maengel}`;\n} else if (analyseart === 'rechnung') {\n  const betrag = analyse.gesamtbetrag_brutto ? ` Gesamtbetrag: ${analyse.gesamtbetrag_brutto} ${analyse.waehrung || 'EUR'}` : '';\n  const rechnungsnr = analyse.rechnungsnummer ? ` Rechnungs-Nr.: ${analyse.rechnungsnummer}` : '';\n  statusKommentar = `Rechnungsanalyse abgeschlossen.${rechnungsnr}${betrag}`;\n} else {\n  const typ = analyse.dokumenttyp || 'Unbekannt';\n  statusKommentar = `Dokumenterkennung: ${typ}. ${analyse.handlungsbedarf || ''}`;\n}\n\nreturn [{\n  json: {\n    vorgangsId,\n    analyseart,\n    email,\n    analyse,\n    statusKommentar,\n    erfolgreich: !analyse.fehler\n  }\n}];"
+      },
+      "id": "ergebnis-verarbeiten",
+      "name": "KI-Ergebnis verarbeiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'in_pruefung', kommentar: $json.statusKommentar, analyseart: $json.analyseart, ki_analyse: $json.analyse }) }}",
+        "options": {}
+      },
+      "id": "formcycle-status-update",
+      "name": "Formcycle: Analyseergebnis speichern",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "FORMCYCLE_API_CREDENTIAL_ID",
+          "name": "Formcycle API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', vorgangsId: $('KI-Ergebnis verarbeiten').item.json.vorgangsId, analyseart: $('KI-Ergebnis verarbeiten').item.json.analyseart, analyse: $('KI-Ergebnis verarbeiten').item.json.analyse }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 400]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook (multipart)": {
+      "main": [
+        [{ "node": "Bilddaten & Metadaten vorbereiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "Bilddaten & Metadaten vorbereiten": {
+      "main": [
+        [{ "node": "Analyseart-Routing", "type": "main", "index": 0 }]
+      ]
+    },
+    "Analyseart-Routing": {
+      "main": [
+        [{ "node": "Prompt: Biometrie-Prüfung", "type": "main", "index": 0 }],
+        [{ "node": "Prompt: Rechnungs-Extraktion", "type": "main", "index": 0 }],
+        [{ "node": "Prompt: Dokumentenerkennung", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prompt: Biometrie-Prüfung": {
+      "main": [
+        [{ "node": "KI-Dokumentenanalyse (Claude Vision API)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prompt: Rechnungs-Extraktion": {
+      "main": [
+        [{ "node": "KI-Dokumentenanalyse (Claude Vision API)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prompt: Dokumentenerkennung": {
+      "main": [
+        [{ "node": "KI-Dokumentenanalyse (Claude Vision API)", "type": "main", "index": 0 }]
+      ]
+    },
+    "KI-Dokumentenanalyse (Claude Vision API)": {
+      "main": [
+        [{ "node": "KI-Ergebnis verarbeiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "KI-Ergebnis verarbeiten": {
+      "main": [
+        [{ "node": "Formcycle: Analyseergebnis speichern", "type": "main", "index": 0 }]
+      ]
+    },
+    "Formcycle: Analyseergebnis speichern": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "KI-Analyse" },
+    { "name": "Bildanalyse" },
+    { "name": "Claude" },
+    { "name": "Biometrie" },
+    { "name": "Rechnung" }
+  ]
+}

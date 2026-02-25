@@ -1,0 +1,147 @@
+{
+  "_description": "Beispiel-Payload für Use Case 07: Dokumenten- und Bildanalyse mit KI. Formcycle sendet multipart/form-data mit Formulardaten UND der hochgeladenen Datei. Das Feld 'analyseart' steuert den Analysetyp: 'biometrie', 'rechnung' oder 'dokument'.",
+
+  "_hinweis_dateiuebertragung": "Der eigentliche Datei-Binary wird als multipart/form-data-Teil übertragen und erscheint in n8n unter $binary.data (oder dem konfigurierten Feldnamen aus Formcycle). Dieses JSON zeigt nur den Metadaten-Teil des Payloads.",
+
+  "vorgangsId": "FC-2025-00099",
+  "formularId": "form_dokument_upload",
+  "formularName": "Dokument-Upload zur KI-Prüfung",
+  "status": "neu",
+  "datum": "2025-03-15T14:30:00+01:00",
+
+  "vorname": "Klaus",
+  "nachname": "Musterantragsteller",
+  "email": "k.musterantragsteller@example.de",
+  "telefon": "030 12345678",
+
+  "_analyseart_optionen": {
+    "biometrie": "Prüft, ob das Foto biometrischen Anforderungen (ICAO 9303) entspricht – für Personalausweis, Reisepass, Führerschein",
+    "rechnung": "Extrahiert strukturierte Rechnungsdaten (Aussteller, Empfänger, Positionen, Beträge, IBAN) aus dem Dokument",
+    "dokument": "Allgemeine Dokumenterkennung – Typ, beteiligte Personen, Fristen, Schlüsselinformationen"
+  },
+
+  "analyseart": "biometrie",
+
+  "antragstyp": "Personalausweis-Neuantrag",
+
+  "aktenzeichen": "AZ-2025-PAX-00099",
+
+  "_formcycle_konfiguration": {
+    "_hinweis": "In Formcycle muss das HTTP-Request-Plugin auf multipart/form-data gestellt werden",
+    "contentType": "multipart/form-data",
+    "dateifeld": "uploadedFile",
+    "beispiel_formcycle_aktion": {
+      "aktionstyp": "HTTP-Request",
+      "url": "https://n8n.behoerde.example.de/webhook/formcycle-bildanalyse",
+      "methode": "POST",
+      "contentType": "multipart/form-data",
+      "felder": [
+        { "name": "vorgangsId", "wert": "[%$ID%]" },
+        { "name": "formularId", "wert": "[%$FORM_ID%]" },
+        { "name": "analyseart", "wert": "[%analyseart%]" },
+        { "name": "vorname", "wert": "[%vorname%]" },
+        { "name": "nachname", "wert": "[%nachname%]" },
+        { "name": "email", "wert": "[%email%]" },
+        { "name": "antragstyp", "wert": "[%antragstyp%]" }
+      ],
+      "dateifelder": [
+        { "name": "data", "formcycleUploadFeld": "[%passfoto%]" }
+      ]
+    }
+  },
+
+  "_formcycle_meta": {
+    "serverUrl": "https://formcycle.behoerde.example.de",
+    "version": "8.2.5",
+    "mandant": "Stadtverwaltung",
+    "workflowAktion": "HTTP-Request an n8n (UC07 Bildanalyse)",
+    "workflowEreignis": "Nach dem Absenden"
+  },
+
+  "_beispiel_antworten": {
+    "_hinweis": "Diese Felder zeigen nur Beispielantworten der KI – werden NICHT an n8n gesendet",
+
+    "biometrie_ergebnis": {
+      "geeignet": false,
+      "gesamtbewertung": "bedingt_geeignet",
+      "kriterien": {
+        "gesicht_frontal_sichtbar": true,
+        "augen_geoeffnet_sichtbar": true,
+        "neutraler_ausdruck": true,
+        "mund_geschlossen": true,
+        "keine_kopfbedeckung": true,
+        "keine_sonnenbrille": true,
+        "gleichmaessige_beleuchtung": false,
+        "keine_schatten_im_gesicht": false,
+        "neutraler_hintergrund": false,
+        "bildschaerfe_ausreichend": true,
+        "bildausschnitt_korrekt": true,
+        "keine_roten_augen": true
+      },
+      "maengel": [
+        "Ungleichmäßige Beleuchtung – Schatten auf der rechten Gesichtshälfte",
+        "Hintergrund ist nicht neutral (erkennbarer Wandmusterung)",
+        "Kein einheitlich weißer oder hellgrauer Hintergrund"
+      ],
+      "empfehlung": "Bitte ein neues Foto vor einer neutralen, einfarbig weißen oder hellgrauen Wand aufnehmen. Auf gleichmäßige Beleuchtung ohne Schatten achten."
+    },
+
+    "rechnung_ergebnis": {
+      "dokumenttyp": "Rechnung",
+      "rechnungsaussteller": {
+        "name": "Muster GmbH",
+        "strasse": "Industriestraße 5",
+        "plz": "10115",
+        "ort": "Berlin",
+        "land": "Deutschland",
+        "ust_id": "DE123456789",
+        "steuernummer": "27/123/45678"
+      },
+      "rechnungsempfaenger": {
+        "name": "Stadtverwaltung Beispielstadt",
+        "strasse": "Rathausplatz 1",
+        "plz": "01234",
+        "ort": "Beispielstadt"
+      },
+      "rechnungsdatum": "2025-03-01",
+      "rechnungsnummer": "RE-2025-1042",
+      "positionen": [
+        {
+          "bezeichnung": "IT-Beratung (10 Stunden à 120 EUR)",
+          "menge": 10,
+          "einheit": "Std.",
+          "einzelpreis_netto": 120.00,
+          "mwst_satz": 19,
+          "gesamtpreis_netto": 1200.00
+        }
+      ],
+      "nettobetrag": 1200.00,
+      "mwst_betrag": 228.00,
+      "gesamtbetrag_brutto": 1428.00,
+      "waehrung": "EUR",
+      "zahlungsbedingungen": "Zahlbar innerhalb von 30 Tagen ohne Abzug",
+      "faelligkeitsdatum": "2025-03-31",
+      "bankverbindung": {
+        "iban": "DE89 3704 0044 0532 0130 00",
+        "bic": "COBADEFFXXX",
+        "bank": "Commerzbank"
+      }
+    },
+
+    "dokument_ergebnis": {
+      "dokumenttyp": "Führungszeugnis",
+      "dokumentkategorie": "Amtliches Dokument / Behördennachweis",
+      "ausstellendes_amt": "Bundesamt für Justiz",
+      "ausstellungsdatum": "2025-02-15",
+      "gueltigkeitsdatum": "2025-05-15",
+      "beteiligte_personen": [
+        { "rolle": "Antragsteller", "name": "Klaus Musterantragsteller", "geburtsdatum": "1985-04-20", "adresse": "Musterstraße 1, 01234 Musterstadt" }
+      ],
+      "wichtigste_inhalte": ["Keine Einträge im Bundeszentralregister"],
+      "relevante_daten_fristen": ["Ausgestellt: 15.02.2025", "Gültig bis: 15.05.2025 (3 Monate)"],
+      "zusammenfassung": "Polizeiliches Führungszeugnis ausgestellt am 15.02.2025, gültig für 3 Monate. Keine Vorstrafen eingetragen.",
+      "handlungsbedarf": "Dokument ist aktuell und innerhalb der Gültigkeitsfrist. Akzeptabel für Behördenverfahren.",
+      "schluesselwoerter": ["Führungszeugnis", "Bundeszentralregister", "keine Vorstrafen"]
+    }
+  }
+}

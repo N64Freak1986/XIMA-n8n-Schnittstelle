@@ -1,0 +1,141 @@
+{
+  "name": "06 - KI-gestützte Formularfeld-Textanalyse",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-textanalyse",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Textfelder aus dem Formular extrahieren und für KI-Analyse aufbereiten\nconst body = $input.item.json.body;\n\n// Felder ausschließen, die keine inhaltlichen Textdaten sind\nconst ausschlussFelder = [\n  'vorgangsId', 'formularId', 'formularName', 'status', 'datum',\n  'aktenzeichen', 'dokumenttyp', 'email', 'telefon',\n  'organisationseinheit', 'sachbearbeiter', 'prioritaet',\n  '_formcycle_meta', 'anlagen'\n];\n\n// Textfelder mit Inhalt sammeln\nconst textFelder = Object.entries(body)\n  .filter(([k, v]) => !ausschlussFelder.includes(k) && typeof v === 'string' && v.trim().length > 0)\n  .map(([k, v]) => `${k}: ${v}`)\n  .join('\\n');\n\n// Verfügbare Kategorien (anpassbar je Behörde)\nconst kategorien = body.verfuegbareKategorien ||\n  'Baugenehmigung, Gewerbeanmeldung, Führungszeugnis, Kfz-Zulassung, ' +\n  'Kindergeld, Personalausweis, Ummeldung, Wohngeld, Sonstiges';\n\nconst prompt = `Du bist ein KI-Assistent für eine deutsche Behörde. Analysiere die folgenden Formulardaten und antworte ausschließlich mit gültigem JSON ohne Markdown-Codeblöcke.\n\nFormulardaten:\n${textFelder}\n\nFühre folgende Analysen durch:\n1. KLASSIFIZIERUNG: Ordne den Antrag einer Kategorie zu (nur eine): ${kategorien}\n2. ZUSTÄNDIGKEIT: Welche Stelle / Abteilung ist zuständig?\n3. DATENEXTRAKTION: Extrahiere strukturierte Daten aus dem Freitext (Personen, Daten, Orte, Beträge, Kfz-Kennzeichen usw.)\n4. ZUSAMMENFASSUNG: Erstelle eine Zusammenfassung für den Sachbearbeiter (max. 3 Sätze)\n5. VOLLSTÄNDIGKEIT: Bewerte Vollständigkeit der Angaben (0–100 %)\n6. PRIORITÄT: Schätze die Dringlichkeit ein (niedrig / normal / hoch / dringend)\n7. HANDLUNGSEMPFEHLUNG: Empfehle die nächste Bearbeitungsmaßnahme\n\nAntworte in genau diesem JSON-Format:\n{\n  \"kategorie\": \"...\",\n  \"zustaendige_stelle\": \"...\",\n  \"extrahierte_daten\": {\n    \"personen\": [],\n    \"daten\": [],\n    \"orte\": [],\n    \"betraege\": [],\n    \"kfz_kennzeichen\": [],\n    \"sonstiges\": []\n  },\n  \"zusammenfassung\": \"...\",\n  \"vollstaendigkeit_prozent\": 80,\n  \"prioritaet\": \"normal\",\n  \"handlungsempfehlung\": \"...\"\n}`;\n\nreturn [{\n  json: {\n    vorgangsId: body.vorgangsId,\n    formularName: body.formularName,\n    email: body.email,\n    aktenzeichen: body.aktenzeichen,\n    textFelder,\n    prompt\n  }\n}];"
+      },
+      "id": "textfelder-extrahieren",
+      "name": "Textfelder extrahieren & Prompt vorbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $credentials.anthropicApi.apiKey }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 1024, messages: [{ role: 'user', content: $json.prompt }] }) }}",
+        "options": {}
+      },
+      "id": "claude-api-textanalyse",
+      "name": "KI-Textanalyse (Claude API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude-Antwort parsen und strukturieren\nconst vorgangsId = $('Textfelder extrahieren & Prompt vorbereiten').item.json.vorgangsId;\nconst email = $('Textfelder extrahieren & Prompt vorbereiten').item.json.email;\nconst aktenzeichen = $('Textfelder extrahieren & Prompt vorbereiten').item.json.aktenzeichen;\n\nconst antwortText = $input.item.json.content?.[0]?.text || '';\n\nlet analyse = {};\ntry {\n  // JSON aus der Antwort extrahieren (falls Markdown-Wrapper vorhanden)\n  const jsonMatch = antwortText.match(/\\{[\\s\\S]*\\}/);\n  analyse = JSON.parse(jsonMatch ? jsonMatch[0] : antwortText);\n} catch (e) {\n  analyse = {\n    fehler: 'JSON-Parsing fehlgeschlagen',\n    rohAntwort: antwortText.substring(0, 500)\n  };\n}\n\nreturn [{\n  json: {\n    vorgangsId,\n    email,\n    aktenzeichen,\n    analyse,\n    statusKommentar: `KI-Analyse abgeschlossen: ${analyse.kategorie || 'Unbekannt'} | Vollständigkeit: ${analyse.vollstaendigkeit_prozent || '?'}% | Priorität: ${analyse.prioritaet || 'normal'}`,\n    erfolgreich: !analyse.fehler\n  }\n}];"
+      },
+      "id": "ergebnis-verarbeiten",
+      "name": "KI-Ergebnis verarbeiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'in_pruefung', kommentar: $json.statusKommentar, ki_analyse: $json.analyse }) }}",
+        "options": {}
+      },
+      "id": "formcycle-status-update",
+      "name": "Formcycle: Status & Analyseergebnis speichern",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "FORMCYCLE_API_CREDENTIAL_ID",
+          "name": "Formcycle API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', vorgangsId: $('KI-Ergebnis verarbeiten').item.json.vorgangsId, analyse: $('KI-Ergebnis verarbeiten').item.json.analyse }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook": {
+      "main": [
+        [{ "node": "Textfelder extrahieren & Prompt vorbereiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "Textfelder extrahieren & Prompt vorbereiten": {
+      "main": [
+        [{ "node": "KI-Textanalyse (Claude API)", "type": "main", "index": 0 }]
+      ]
+    },
+    "KI-Textanalyse (Claude API)": {
+      "main": [
+        [{ "node": "KI-Ergebnis verarbeiten", "type": "main", "index": 0 }]
+      ]
+    },
+    "KI-Ergebnis verarbeiten": {
+      "main": [
+        [{ "node": "Formcycle: Status & Analyseergebnis speichern", "type": "main", "index": 0 }]
+      ]
+    },
+    "Formcycle: Status & Analyseergebnis speichern": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "KI-Analyse" },
+    { "name": "Textverarbeitung" },
+    { "name": "Claude" }
+  ]
+}
