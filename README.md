@@ -195,6 +195,7 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 |-------|--------------|---------------------|
 | `biometrie` | Prüft Passfoto auf ICAO-9303-Konformität | Personalausweis-, Reisepass-, Führerscheinantrag |
 | `rechnung` | Extrahiert alle Rechnungsdaten als JSON | Kostenerstattung, Fördermittelabrechnung, Beschaffung |
+| `fahrzeugschein` | Liest Zulassungsbescheinigung aus (Kennzeichen, FIN, Halter …) | KFZ-Zulassung, Umschreibung, Parkausweise |
 | `dokument` | Allgemeine Dokumenterkennung & Zusammenfassung | Vorprüfung von Antragsunterlagen, Urkundenanalyse |
 
 **Biometrie-Prüfkriterien (ICAO 9303 / EU-VO 1091/2008):**
@@ -210,7 +211,7 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 - Gesamt-, Netto-, MwSt.-Betrag
 - Rechnungsdatum, Fälligkeitsdatum, Bankverbindung (IBAN/BIC)
 
-**Benötigte Komponenten:**
+**Benötigte Komponenten (Variante A – HTTP Request):**
 - Formcycle: HTTP-Request mit `multipart/form-data` (Formularfelder + Datei-Upload)
 - n8n: Webhook-Node, Code-Nodes (Prompt je Analyseart), Switch-Node (Routing), HTTP-Request-Node (Claude Vision API)
 - KI-Dienst: [Anthropic Claude API](https://console.anthropic.com) mit Vision-Fähigkeit (`claude-sonnet-4-6`)
@@ -218,7 +219,95 @@ Formcycle ──POST──▶ n8n Webhook ──▶ Bilddaten vorbereiten ──
 
 **Workflow-Template:** [`workflows/07-dokumenten-bildanalyse.json`](workflows/07-dokumenten-bildanalyse.json)
 
+---
+
+#### Variante B: LangChain / Information Extractor (UC07b)
+
+Eleganterer Ansatz über n8n's native LangChain-Integration – entspricht dem
+Muster des gezeigten Produktiv-Workflows (Screenshot-Referenz):
+
+```
+Formcycle Webhook
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│  Information Extractor                  │◄── Azure OpenAI Chat Model (gpt-4o)
+│  "Fahrzeugschein-Daten extrahieren"     │◄── Structured Output Parser (JSON Schema)
+└─────────────────────────────────────────┘
+      │  Strukturiertes JSON (isValidRegistrationDocument + alle Felder)
+      ▼
+  Ergebnis normalisieren (Code)
+      │
+      ▼
+  Respond to Webhook → Formcycle JavaScript
+```
+
+**Vorteile gegenüber Variante A:**
+- Kein manuelles JSON-Parsing nötig – Structured Output Parser erzwingt das Schema
+- Kürzerer Workflow (4 Nodes statt 9)
+- `required: ["isValidRegistrationDocument"]` verhindert malformte Antworten
+- Einfachere Erweiterung um weitere Extraktionsfelder
+
+**Vollständiges JSON-Schema** (Structured Output Parser):
+
+| Feld | Typ | Beschreibung |
+|------|-----|-------------|
+| `isValidRegistrationDocument` | boolean | **required** – steuert Formcycle-Feedback |
+| `licensePlate` | string | Kennzeichen |
+| `vehicleMake` | string | Hersteller |
+| `vehicleModel` | string | Typ/Variante/Version |
+| `vin` | string | Fahrgestellnummer (17-stellig) |
+| `firstRegistration` | string | Erstzulassung DD.MM.YYYY |
+| `ownerName` | string | Name des Halters |
+| `ownerAddress` | string | Anschrift des Halters |
+| `engineDisplacement` | string | Hubraum in cm³ |
+| `power` | string | Leistung in kW |
+| `fuelType` | string | Kraftstoffart |
+| `maxWeight` | string | Zulässiges Gesamtgewicht in kg |
+| `vehicleLength` | string | **Fahrzeuglänge in Millimetern** |
+| `vehicleWidth` | string | **Fahrzeugbreite in Millimetern** |
+| `vehicleHeight` | string | **Fahrzeughöhe in Millimetern** |
+| `color` | string | Fahrzeugfarbe |
+| `inspectionDate` | string | Nächste HU/AU MM.YYYY |
+| `validationMessage` | string | Fehlerbeschreibung wenn ungültig |
+
+**Benötigte Komponenten (Variante B – LangChain):**
+- n8n mit `@n8n/n8n-nodes-langchain` (Standard ab n8n v1.x)
+- Azure OpenAI Credential (Deployment: `gpt-4o` oder `gpt-4-vision`)
+- **Alternativ:** Andere multimodale Modelle (Anthropic, Google Gemini) als Drop-in-Ersatz
+
+**Vergleich beider Varianten:**
+
+| | Variante A (07.json) | Variante B (07b.json) |
+|--|--|--|
+| KI-Dienst | Anthropic Claude (HTTP) | Azure OpenAI / beliebig |
+| Analyse-Modi | 4 (biometrie, rechnung, fahrzeugschein, dokument) | 1 (fahrzeugschein) |
+| Schema-Enforcement | Prompt-basiert | Structured Output Parser |
+| n8n LangChain nötig | Nein | Ja |
+| Erweiterbarkeit | Switch-Node für neue Modi | Neuer Schema-Eintrag |
+| Lokal (Ollama) | Ja (URL tauschen) | Ja (Ollama LangChain Node) |
+
+**Workflow-Templates:**
+- [`workflows/07-dokumenten-bildanalyse.json`](workflows/07-dokumenten-bildanalyse.json) – Variante A: HTTP Request (Anthropic, 4 Analysemodi)
+- [`workflows/07b-fahrzeugschein-langchain.json`](workflows/07b-fahrzeugschein-langchain.json) – Variante B: LangChain Information Extractor (Azure OpenAI)
+
 **Beispiel-Payload:** [`examples/formcycle-payload-bildanalyse.json`](examples/formcycle-payload-bildanalyse.json)
+
+**Formcycle JavaScript (Frontend-Integration):** [`examples/formcycle-javascript-dokument-analyse.js`](examples/formcycle-javascript-dokument-analyse.js)
+
+**Frontend-Integrationsmuster (Felder vor Submit vorausfüllen):**
+```
+[Datei hochladen] → JS fetch → n8n KI → isValidDocument?
+                                              │
+                    ┌─────────────────────────┤
+                    ▼ true                    ▼ false
+             Felder automatisch         Fehlermeldung anzeigen
+             vorausfüllen               (Foto/Dok. neu hochladen)
+             + Erfolgsmeldung
+                    │
+                    ▼
+            [Normaler Form-Submit]
+```
 
 ---
 
@@ -243,12 +332,122 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
 
 ---
 
+### 8. Fristüberwachung & Eskalationsketten
+
+**Ablauf:** Zeitgesteuert → Offene Vorgänge abrufen → Fristen prüfen → Eskalationsstufe → Benachrichtigung
+
+```
+n8n Cron (06:00 + 12:00) ──▶ Formcycle API (offene Vorgänge)
+                                      │
+                          ┌───────────▼──────────────┐
+                          │   Frist überschritten?    │
+                          └───────────┬──────────────┘
+               ┌───────────┬──────────┴──────────┐
+          1 Tag │      3 Tage │               7+ Tage │
+               ▼             ▼                       ▼
+       Erinnerung     Eskalation an           Kritische Eskalation
+    Sachbearbeitung   Vorgesetzte             an Management (🚨)
+```
+
+**Konfigurierbare Parameter:** Fristen (Tage), E-Mail-Adressen pro Eskalationsstufe, Polling-Zeiten
+
+**Workflow-Template:** [`workflows/08-fristueberwachung-eskalation.json`](workflows/08-fristueberwachung-eskalation.json)
+
+---
+
+### 9. Terminbuchung & Kalenderintegration
+
+**Ablauf:** Terminwunsch aus Formular → Verfügbarkeit prüfen → Termin anlegen → Bestätigung mit .ics
+
+```
+Formcycle Webhook ──▶ Datum/Zeit validieren ──▶ MS365 Kalender prüfen
+                                                         │
+                                        ┌────────────────┴────────────────┐
+                                   Slot frei                         Slot belegt
+                                        │                                 │
+                              Termin anlegen                   Alternativtermine
+                              (optional: Teams)                vorschlagen
+                                        │
+                              E-Mail + .ics-Datei
+                              an Antragsteller
+```
+
+**Integrationen:** Microsoft 365 Graph API (Standard), alternativ Google Calendar API
+
+**Workflow-Template:** [`workflows/09-terminbuchung-kalender.json`](workflows/09-terminbuchung-kalender.json)
+
+---
+
+### 10. Intelligentes Routing & Priorisierung
+
+**Ablauf:** Antrag eingegangen → Keyword-Analyse → Zuständige Abteilung bestimmen → Zuweisen + Benachrichtigen
+
+```
+Formcycle Webhook ──▶ Textanalyse (Keywords + Formulartyp)
+                                │
+                   Regelbasiertes Routing-Engine
+                   (8 Abteilungen vorkonfiguriert)
+                        │              │
+                   Dringend?      Normal?
+                        │              │
+              Sofortbenachrichtigung   Standardeingang
+                        │
+               Formcycle: Zuweisung aktualisieren
+```
+
+**Vorkonfigurierte Abteilungen:** Bauamt, KFZ-Zulassung, Ordnungsamt, Soziales,
+Einwohnerwesen, Gewerbeamt, Umweltamt, Allgemeiner Eingang (Fallback)
+
+**Workflow-Template:** [`workflows/10-intelligentes-routing.json`](workflows/10-intelligentes-routing.json)
+
+---
+
+### 11. Ticket-Integration (Jira / OTRS)
+
+**Ablauf:** Neuer Antrag → Ticket anlegen → Vorgangs-ID verknüpfen → Status bidirektional synchronisieren
+
+```
+Formcycle Webhook ──▶ Ticket aufbereiten ──▶ Jira / OTRS API
+                                                     │
+                                         Ticket-Key zurück
+                                                     │
+                                    Formcycle: Ticket-ID vermerken
+                                                     │
+                                    Eingangsbestätigung an Nutzer
+
+──────── Rückweg (Statusänderung im Ticketsystem): ────────
+
+Jira/OTRS Webhook ──▶ Status mappen ──▶ Formcycle: Vorgang aktualisieren
+```
+
+**Bidirektionale Synchronisation:** Statusänderungen in Jira/OTRS werden automatisch
+in den Formcycle-Vorgang übertragen. OTRS-Variante als deaktivierter Node enthalten.
+
+**Workflow-Template:** [`workflows/11-ticket-integration.json`](workflows/11-ticket-integration.json)
+
+---
+
+### Roadmap: Weitere geplante Use Cases
+
+| Nr. | Use Case | Status |
+|-----|----------|--------|
+| UC12 | Zahlungs- & Gebührenprozesse (ePayBL-Integration) | Geplant |
+| UC13 | Monitoring-Dashboard (Grafana/Metabase-Anbindung) | Geplant |
+| UC14 | Automatische Aktenanlage & Metadaten-Klassifizierung | Geplant |
+| UC15 | Bürger-Statusportal (Self-Service Status-Abfrage) | Geplant |
+| UC16 | CRM-Integration (Bürger-/Kontaktdatenbank) | Geplant |
+| UC17 | NLP-Auswertung & Themen-Clustering (Feedback-Analyse) | Geplant |
+
+> Beiträge willkommen! Issues und Pull Requests auf GitHub.
+
+---
+
 ## Projektstruktur
 
 ```
 ├── README.md                                   # Diese Datei
 ├── docker/
-│   └── docker-compose.yml                      # n8n + Gotenberg (PDF) Setup
+│   └── docker-compose.yml                      # n8n + Gotenberg + Ollama Setup
 ├── workflows/
 │   ├── 01-mail-mit-pdf.json                    # n8n Workflow: Mail mit PDF
 │   ├── 02-dms-ablage.json                      # n8n Workflow: DMS-Ablage
@@ -256,14 +455,23 @@ n8n Cron/Webhook ──▶ Formcycle REST-API ──▶ Daten aggregieren
 │   ├── 04-mehrstufiger-workflow.json            # n8n Workflow: Statussteuerung
 │   ├── 05-statistik-controlling.json           # n8n Workflow: Statistik
 │   ├── 06-formularfelder-textanalyse.json      # n8n Workflow: KI-Textanalyse
-│   └── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse
+│   ├── 07-dokumenten-bildanalyse.json          # n8n Workflow: KI-Bildanalyse (4 Modi, HTTP)
+│   ├── 07b-fahrzeugschein-langchain.json       # n8n Workflow: LangChain Information Extractor
+│   ├── 08-fristueberwachung-eskalation.json    # n8n Workflow: Fristmanagement
+│   ├── 09-terminbuchung-kalender.json          # n8n Workflow: Terminbuchung (MS365)
+│   ├── 10-intelligentes-routing.json           # n8n Workflow: Routing & Priorisierung
+│   └── 11-ticket-integration.json             # n8n Workflow: Jira/OTRS-Anbindung
 ├── formcycle/
 │   └── konfiguration.md                        # Formcycle-seitige Einrichtung
 └── examples/
-    ├── soap-envelope.xml                       # SOAP-Beispiel für Fachverfahren
-    ├── formcycle-payload-example.json          # Beispiel-Payload (allgemein)
-    ├── formcycle-payload-textanalyse.json      # Beispiel-Payload für UC06
-    └── formcycle-payload-bildanalyse.json      # Beispiel-Payload für UC07
+    ├── soap-envelope.xml                        # SOAP-Beispiel für Fachverfahren
+    ├── formcycle-payload-example.json           # Beispiel-Payload (allgemein)
+    ├── formcycle-payload-textanalyse.json       # Beispiel-Payload für UC06
+    ├── formcycle-payload-bildanalyse.json       # Beispiel-Payload UC07 (Übersicht)
+    ├── formcycle-payload-fahrzeugschein.json    # Beispiel-Payload UC07 Fahrzeugschein
+    ├── formcycle-javascript-dokument-analyse.js # JS für asynchrone KI-Analyse (UC07)
+    ├── formcycle-payload-terminbuchung.json     # Beispiel-Payload UC09
+    └── formcycle-payload-routing.json           # Beispiel-Payload UC10
 ```
 
 ---
@@ -314,16 +522,35 @@ die beste Balance aus Leistung und Kosten.
 4. Header Name: `x-api-key`
 5. Header Value: API-Key von [console.anthropic.com](https://console.anthropic.com)
 
-### Alternative: On-Premise KI (Datensouveränität)
+### Option B: On-Premise KI (Datensouveränität – empfohlen für Behörden)
 
-Für Behörden mit strengen Datenschutzanforderungen kann der Claude-API-Aufruf
-durch einen lokalen LLM-Endpunkt ersetzt werden:
-- [Ollama](https://ollama.ai) mit multimodalen Modellen (LLaVA, Pixtral)
-- [vLLM](https://github.com/vllm-project/vllm) für OpenAI-kompatible Endpunkte
-- Azure OpenAI oder AWS Bedrock (EU-Datenhaltung)
+Für Behörden, die keine personenbezogenen Daten an externe Cloud-Dienste
+übermitteln dürfen (DSGVO, BSI-Grundschutz), empfiehlt sich eine
+**selbst betriebene KI-Lösung**:
 
-Dazu die URL im HTTP-Request-Node auf den lokalen Endpunkt ändern und
-Prompt/Body-Format auf die jeweilige API anpassen.
+**[Ollama](https://ollama.com)** – einfachste Lösung, direkt in Docker Compose integrierbar:
+```bash
+# Im docker-compose.yml den ollama-Service aktivieren, dann:
+docker exec ollama ollama pull llama3.2-vision   # Modell laden (~8 GB)
+```
+
+Empfohlene Vision-Modelle für Dokumentenanalyse:
+
+| Modell | Qualität | RAM | Besonderheiten |
+|--------|----------|-----|----------------|
+| `llama3.2-vision` | Sehr gut | ~8 GB | Beste Wahl für Dokumente |
+| `llava:13b` | Gut | ~10 GB | Bewährt für Bildanalyse |
+| `llava:7b` | Mittel | ~6 GB | Schnell, ressourcenschonend |
+| `minicpm-v` | Gut | ~5 GB | Kompakt, Formularerkennung |
+
+**Umstellung in n8n** (HTTP-Request-Node):
+- URL: `https://api.anthropic.com/v1/messages` → `http://ollama:11434/api/chat`
+- Auth-Header entfernen (Ollama benötigt keine Authentifizierung)
+- Request-Body an Ollama-Format anpassen (Details: `formcycle/konfiguration.md`)
+
+**Weitere Optionen:**
+- [vLLM](https://github.com/vllm-project/vllm) – OpenAI-kompatible API, GPU-optimiert
+- Azure OpenAI (EU-Rechenzentrum) oder AWS Bedrock (EU-Region) – Cloud mit EU-Datenhaltung
 
 ### Empfehlungen für den Produktionsbetrieb
 

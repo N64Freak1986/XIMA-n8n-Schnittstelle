@@ -1,0 +1,157 @@
+{
+  "name": "10 - Intelligentes Routing & Priorisierung",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-routing",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook (neuer Antrag)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Antragsdaten extrahieren und Routing-relevante Felder bestimmen\nconst body = $input.item.json.body || $input.item.json;\n\n// Alle Textfelder für Keyword-Analyse zusammenführen\nconst textFelder = [\n  body.betreff || '',\n  body.beschreibung || '',\n  body.anliegen || '',\n  body.formularName || '',\n  body.freitext || ''\n].join(' ').toLowerCase();\n\nreturn [{\n  json: {\n    vorgangsId:     body.vorgangsId || body.id || '',\n    formularName:   body.formularName || '',\n    formularTyp:    body.formularTyp || '',\n    vorname:        body.vorname || '',\n    nachname:       body.nachname || '',\n    email:          body.email || '',\n    betreff:        body.betreff || '',\n    beschreibung:   body.beschreibung || '',\n    textFelder,\n    prioritaetHinweis: (body.dringend === 'ja' || body.prioritaet === 'hoch') ? 'hoch' : 'normal',\n    eingangsDatum:  new Date().toISOString()\n  }\n}];"
+      },
+      "id": "antrag-extrahieren",
+      "name": "Antragsdaten extrahieren",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Regelbasiertes Routing anhand von Keywords und Formulartyp\n// Hier werden Behörden-spezifische Zuständigkeiten abgebildet.\n// ► Diese Regeln anpassen an die eigene Organisationsstruktur ◄\n\nconst d = $input.item.json;\nconst text = d.textFelder;\nconst formularTyp = (d.formularTyp || d.formularName || '').toLowerCase();\n\n// --- ROUTING-REGELN (Reihenfolge = Priorität) ---\nconst regeln = [\n  // Sicherheits- & Ordnungsamt\n  {\n    abteilung: 'Sicherheit & Ordnung',\n    email:     'ordnungsamt@behoerde.example.de',\n    keywords:  ['ordnungswidrigkeit', 'parken', 'lärm', 'ruhestörung', 'verstoß', 'anzeige', 'beschwerde ordnung'],\n    formTypen: ['bußgeld', 'ordnungswidrigkeit', 'anzeige']\n  },\n  // Bau- & Stadtplanungsamt\n  {\n    abteilung: 'Bauamt',\n    email:     'bauamt@behoerde.example.de',\n    keywords:  ['bauantrag', 'baugenehmigung', 'bebauungsplan', 'abriss', 'umbau', 'neubau', 'wohngebäude', 'gaststätte', 'stellplatz'],\n    formTypen: ['bauantrag', 'baugenehmigung', 'teilungsgenehmigung']\n  },\n  // KFZ-Zulassungsstelle\n  {\n    abteilung: 'KFZ-Zulassung',\n    email:     'kfz@behoerde.example.de',\n    keywords:  ['kfz', 'fahrzeug', 'zulassung', 'ummeldung', 'abmeldung', 'kennzeichen', 'führerschein'],\n    formTypen: ['kfz', 'fahrzeug', 'zulassung']\n  },\n  // Soziales & Jugendamt\n  {\n    abteilung: 'Soziales & Jugend',\n    email:     'soziales@behoerde.example.de',\n    keywords:  ['sozialhilfe', 'kindergeld', 'wohngeld', 'grundsicherung', 'hartz', 'bürgergeld', 'unterhaltsvorschuss', 'pflegegeld', 'pflegegrad'],\n    formTypen: ['sozialhilfe', 'wohngeld', 'pflegegeld', 'kindergeld']\n  },\n  // Einwohnermeldeamt\n  {\n    abteilung: 'Einwohnerwesen',\n    email:     'einwohnermeldeamt@behoerde.example.de',\n    keywords:  ['ummeldung', 'abmeldung', 'anmeldung', 'wohnsitz', 'einwohner', 'melderegister', 'personalausweis', 'reisepass', 'ausweisdokument'],\n    formTypen: ['ummeldung', 'abmeldung', 'personalausweis', 'reisepass', 'meldebescheinigung']\n  },\n  // Gewerbeamt\n  {\n    abteilung: 'Gewerbeamt',\n    email:     'gewerbeamt@behoerde.example.de',\n    keywords:  ['gewerbe', 'gewerbeerlaubnis', 'anmeldung gewerbe', 'abmeldung gewerbe', 'gaststättenerlaubnis', 'handwerk', 'einzelhandel'],\n    formTypen: ['gewerbeanmeldung', 'gewerbeabmeldung', 'gaststättenerlaubnis']\n  },\n  // Umweltamt\n  {\n    abteilung: 'Umwelt & Naturschutz',\n    email:     'umweltamt@behoerde.example.de',\n    keywords:  ['umwelt', 'naturschutz', 'baumfällung', 'schadstoffe', 'emission', 'gewässer', 'abfall', 'sonderabfall'],\n    formTypen: ['baumfällung', 'naturschutz', 'umweltgenehmigung']\n  }\n];\n\n// Matching-Logik\nlet zustaendig = null;\nlet matchScore = 0;\n\nfor (const regel of regeln) {\n  let score = 0;\n\n  // Formulartyp-Match (höchste Priorität)\n  if (regel.formTypen.some(t => formularTyp.includes(t))) { score += 10; }\n\n  // Keyword-Match\n  const keywordTreffer = regel.keywords.filter(kw => text.includes(kw));\n  score += keywordTreffer.length * 2;\n\n  if (score > matchScore) {\n    matchScore   = score;\n    zustaendig   = { ...regel, score, keywordTreffer };\n  }\n}\n\n// Fallback: Allgemeine Eingangspost\nif (!zustaendig || matchScore < 2) {\n  zustaendig = {\n    abteilung:      'Allgemeiner Eingang',\n    email:          'posteingang@behoerde.example.de',\n    score:          0,\n    keywordTreffer: []\n  };\n}\n\n// Priorität bestimmen\nconst prioritaet = d.prioritaetHinweis === 'hoch' ? 'hoch'\n  : matchScore >= 10 ? 'normal'\n  : 'niedrig';\n\nreturn [{\n  json: {\n    ...d,\n    routing: {\n      abteilung:   zustaendig.abteilung,\n      emailZiel:   zustaendig.email,\n      matchScore,\n      keywordTreffer: zustaendig.keywordTreffer,\n      prioritaet,\n      routingDatum: new Date().toISOString()\n    }\n  }\n}];"
+      },
+      "id": "routing-regeln",
+      "name": "Routing-Regeln anwenden",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "1",
+              "leftValue": "={{ $json.routing.prioritaet }}",
+              "rightValue": "hoch",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ist-dringend",
+      "name": "Dringend?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.routing.emailZiel }}",
+        "subject": "={{ '🔴 DRINGEND: Neuer Antrag für ' + $json.routing.abteilung + ' – ' + $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ '<h2>🔴 Dringender Eingang: ' + $json.routing.abteilung + '</h2>' + '<p><strong>Vorgangs-ID:</strong> ' + $json.vorgangsId + '</p>' + '<p><strong>Antragsteller:</strong> ' + $json.vorname + ' ' + $json.nachname + ' (' + $json.email + ')</p>' + '<p><strong>Betreff:</strong> ' + $json.betreff + '</p>' + '<p><strong>Formular:</strong> ' + $json.formularName + '</p>' + '<p><strong>Eingang:</strong> ' + new Date($json.eingangsDatum).toLocaleString(\"de-DE\") + '</p>' + '<hr>' + '<p>' + ($json.beschreibung || '') + '</p>' + '<p><a href=\"https://formcycle.behoerde.example.de/ui\">→ Im System öffnen</a></p>' }}",
+        "options": {}
+      },
+      "id": "email-dringend",
+      "name": "Dringend: Sofort-Benachrichtigung",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1120, 240]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.routing.emailZiel }}",
+        "subject": "={{ 'Neuer Antrag für ' + $json.routing.abteilung + ' – ' + $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ '<h2>Neuer Eingang: ' + $json.routing.abteilung + '</h2>' + '<p><strong>Vorgangs-ID:</strong> ' + $json.vorgangsId + '</p>' + '<p><strong>Antragsteller:</strong> ' + $json.vorname + ' ' + $json.nachname + '</p>' + '<p><strong>Betreff:</strong> ' + $json.betreff + '</p>' + '<p><strong>Formular:</strong> ' + $json.formularName + '</p>' + '<p><strong>Routing-Begründung:</strong> Treffer: ' + ($json.routing.keywordTreffer.join(', ') || 'Formulartyp') + '</p>' + '<p><a href=\"https://formcycle.behoerde.example.de/ui\">→ Im System öffnen</a></p>' }}",
+        "options": {}
+      },
+      "id": "email-standard",
+      "name": "Standard: Eingangsbenachrichtigung",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1120, 560]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://formcycle.behoerde.example.de/api/vorgang/' + $json.vorgangsId + '/zuweisung' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ abteilung: $json.routing.abteilung, zugewiesenAn: $json.routing.emailZiel, prioritaet: $json.routing.prioritaet, routingDatum: $json.routing.routingDatum, routingScore: $json.routing.matchScore }) }}",
+        "options": {}
+      },
+      "id": "formcycle-zuweisung",
+      "name": "Formcycle: Abteilung zuweisen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', vorgangsId: $json.vorgangsId, routing: $json.routing }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1580, 400]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook (neuer Antrag)": {
+      "main": [[{ "node": "Antragsdaten extrahieren", "type": "main", "index": 0 }]]
+    },
+    "Antragsdaten extrahieren": {
+      "main": [[{ "node": "Routing-Regeln anwenden", "type": "main", "index": 0 }]]
+    },
+    "Routing-Regeln anwenden": {
+      "main": [[{ "node": "Dringend?", "type": "main", "index": 0 }]]
+    },
+    "Dringend?": {
+      "main": [
+        [{ "node": "Dringend: Sofort-Benachrichtigung", "type": "main", "index": 0 }],
+        [{ "node": "Standard: Eingangsbenachrichtigung", "type": "main", "index": 0 }]
+      ]
+    },
+    "Dringend: Sofort-Benachrichtigung": {
+      "main": [[{ "node": "Formcycle: Abteilung zuweisen", "type": "main", "index": 0 }]]
+    },
+    "Standard: Eingangsbenachrichtigung": {
+      "main": [[{ "node": "Formcycle: Abteilung zuweisen", "type": "main", "index": 0 }]]
+    },
+    "Formcycle: Abteilung zuweisen": {
+      "main": [[{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Routing" },
+    { "name": "Priorisierung" },
+    { "name": "Business-Rules" },
+    { "name": "Sachbearbeitung" }
+  ]
+}

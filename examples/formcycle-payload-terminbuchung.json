@@ -1,0 +1,40 @@
+{
+  "_description": "Beispiel-Payload für Use Case 09 / Terminbuchung: Formcycle sendet Terminwunschdaten an n8n. n8n prüft MS365-Kalender-Verfügbarkeit und bucht bei freiem Slot. Antragsteller erhält Bestätigungsmail mit .ics-Datei.",
+
+  "vorgangsId": "FC-2025-00201",
+  "formularName": "Terminvereinbarung KFZ-Zulassung",
+  "formularTyp": "terminbuchung",
+
+  "vorname": "Anna",
+  "nachname": "Musterfrau",
+  "email": "a.musterfrau@example.de",
+  "telefon": "0351 / 98765",
+
+  "terminArt": "KFZ-Zulassung / Ummeldung",
+  "terminDatum": "2025-04-15",
+  "terminZeit": "10:30",
+  "terminDauer": "30",
+  "terminBetreff": "KFZ-Ummeldung – Musterfrau",
+  "terminBeschreibung": "Ummeldung eines Pkw nach Umzug. Fahrzeugschein und Personalausweis werden mitgebracht.",
+  "onlineMeeting": "nein",
+  "sachbearbeiterEmail": "kfz@behoerde.example.de",
+
+  "_formcycle_aktion": {
+    "typ": "HTTP-Request",
+    "methode": "POST",
+    "contentType": "application/json",
+    "url": "https://n8n.behoerde.example.de/webhook/formcycle-terminbuchung"
+  },
+
+  "_erwartete_n8n_antwort_buchung_erfolgreich": {
+    "status": "gebucht",
+    "vorgangsId": "FC-2025-00201",
+    "termin": "15.4.2025, 10:30:00"
+  },
+
+  "_erwartete_n8n_antwort_nicht_verfuegbar": {
+    "status": "nicht_verfuegbar",
+    "vorgangsId": "FC-2025-00201",
+    "termin": "15.4.2025, 10:30:00"
+  }
+}

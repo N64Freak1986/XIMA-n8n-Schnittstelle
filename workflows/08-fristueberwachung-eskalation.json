@@ -1,0 +1,226 @@
+{
+  "name": "08 - Fristüberwachung & Eskalationsketten",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "cronExpression", "expression": "0 6,12 * * 1-5" }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Mo–Fr 06:00 und 12:00 Uhr",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "1", "name": "formcycleBaseUrl",     "type": "string", "value": "https://formcycle.behoerde.example.de" },
+            { "id": "2", "name": "fristWarnungTage",     "type": "number", "value": 1 },
+            { "id": "3", "name": "fristEskalationTage",  "type": "number", "value": 3 },
+            { "id": "4", "name": "fristKritischTage",    "type": "number", "value": 7 },
+            { "id": "5", "name": "emailSachbearbeitung", "type": "string", "value": "sachbearbeitung@behoerde.example.de" },
+            { "id": "6", "name": "emailVorgesetzte",     "type": "string", "value": "leitung@behoerde.example.de" },
+            { "id": "7", "name": "emailManagement",      "type": "string", "value": "buergermeister@behoerde.example.de" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "konfiguration",
+      "name": "Konfiguration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.formcycleBaseUrl }}/api/de/vorgang",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.formcycleApi.token }}" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "status",        "value": "in_bearbeitung" },
+            { "name": "felder",        "value": "id,vorgangsId,formularName,eingangsdatum,bearbeitungsfrist,sachbearbeiter,email,betreff" },
+            { "name": "seitengroesse", "value": "500" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "offene-vorgaenge",
+      "name": "Offene Vorgänge von Formcycle abrufen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Vorgänge analysieren: Fristen prüfen und Eskalationsstufe bestimmen\n// Stufe 1 (Warnung):   1–2 Tage überfällig → Erinnerung an Sachbearbeitung\n// Stufe 2 (Eskalation):3–6 Tage überfällig → Eskalation an Vorgesetzte\n// Stufe 3 (Kritisch):  7+ Tage überfällig  → Kritische Eskalation an Management\n\nconst config    = $('Konfiguration').item.json;\nconst heute     = new Date();\nconst vorgaenge = Array.isArray($input.item.json) ? $input.item.json : ($input.item.json.data || []);\n\nconst kategorisiert = { stufe1: [], stufe2: [], stufe3: [] };\n\nfor (const vorgang of vorgaenge) {\n  if (!vorgang.bearbeitungsfrist) continue;\n\n  const frist      = new Date(vorgang.bearbeitungsfrist);\n  const diffMs     = heute - frist;\n  const diffTage   = Math.floor(diffMs / (1000 * 60 * 60 * 24));\n\n  if (diffTage < 1) continue;  // Noch nicht überfällig\n\n  const eintrag = { ...vorgang, ueberfaelligTage: diffTage, fristDatum: frist.toLocaleDateString('de-DE') };\n\n  if (diffTage >= config.fristKritischTage) {\n    kategorisiert.stufe3.push(eintrag);\n  } else if (diffTage >= config.fristEskalationTage) {\n    kategorisiert.stufe2.push(eintrag);\n  } else {\n    kategorisiert.stufe1.push(eintrag);\n  }\n}\n\nconst gesamt = kategorisiert.stufe1.length + kategorisiert.stufe2.length + kategorisiert.stufe3.length;\n\nreturn [{\n  json: {\n    ...config,\n    kategorisiert,\n    gesamt,\n    zeitstempel: heute.toISOString()\n  }\n}];"
+      },
+      "id": "fristen-pruefen",
+      "name": "Fristen prüfen & Eskalationsstufe bestimmen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "1",
+              "leftValue": "={{ $json.gesamt }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ueberfaellige-vorhanden",
+      "name": "Überfällige Vorgänge vorhanden?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// E-Mail für Stufe 1: Erinnerung an Sachbearbeitung\nconst d = $input.item.json;\nconst liste = d.kategorisiert.stufe1;\nif (!liste.length) return [];\n\nconst tabellenzeilen = liste.map(v =>\n  `<tr><td>${v.vorgangsId}</td><td>${v.formularName}</td><td>${v.betreff || '–'}</td><td>${v.fristDatum}</td><td>${v.ueberfaelligTage} Tag(e)</td></tr>`\n).join('');\n\nconst html = `<h2>⚠️ Erinnerung: ${liste.length} Vorgang/Vorgänge erfordern Bearbeitung</h2>\n<p>Folgende Vorgänge haben ihre Bearbeitungsfrist überschritten und warten auf Erledigung:</p>\n<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\">\n  <thead><tr><th>Vorgangs-ID</th><th>Formular</th><th>Betreff</th><th>Fristablauf</th><th>Überfällig</th></tr></thead>\n  <tbody>${tabellenzeilen}</tbody>\n</table>\n<p>Bitte bearbeiten Sie diese Vorgänge zeitnah.<br>\nDirekt im System: <a href=\"${d.formcycleBaseUrl}/ui\">${d.formcycleBaseUrl}/ui</a></p>`;\n\nreturn [{ json: { ...d, emailHtml: html, betreff: `Erinnerung: ${liste.length} überfällige(r) Vorgang/Vorgänge`, an: d.emailSachbearbeitung } }];"
+      },
+      "id": "email-stufe1-aufbereiten",
+      "name": "E-Mail Stufe 1 aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// E-Mail für Stufe 2: Eskalation an Vorgesetzte\nconst d = $input.item.json;\nconst liste = d.kategorisiert.stufe2;\nif (!liste.length) return [];\n\nconst tabellenzeilen = liste.map(v =>\n  `<tr><td>${v.vorgangsId}</td><td>${v.formularName}</td><td>${v.betreff || '–'}</td><td>${v.fristDatum}</td><td style=\"color:red;font-weight:bold\">${v.ueberfaelligTage} Tag(e)</td><td>${v.sachbearbeiter || '–'}</td></tr>`\n).join('');\n\nconst html = `<h2>🔴 Eskalation: ${liste.length} Vorgang/Vorgänge überfällig</h2>\n<p>Folgende Vorgänge sind seit mehr als ${d.fristEskalationTage} Tagen überfällig und wurden an Sie eskaliert:</p>\n<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\">\n  <thead><tr><th>Vorgangs-ID</th><th>Formular</th><th>Betreff</th><th>Fristablauf</th><th>Überfällig</th><th>Sachbearbeitung</th></tr></thead>\n  <tbody>${tabellenzeilen}</tbody>\n</table>\n<p>Bitte klären Sie mit den zuständigen Mitarbeitenden den Bearbeitungsstand.<br>\n<a href=\"${d.formcycleBaseUrl}/ui\">${d.formcycleBaseUrl}/ui</a></p>`;\n\nreturn [{ json: { ...d, emailHtml: html, betreff: `⚠️ Eskalation: ${liste.length} Vorgang/Vorgänge dringend überfällig`, an: d.emailVorgesetzte } }];"
+      },
+      "id": "email-stufe2-aufbereiten",
+      "name": "E-Mail Stufe 2 aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// E-Mail für Stufe 3: Kritische Eskalation an Management\nconst d = $input.item.json;\nconst liste = d.kategorisiert.stufe3;\nif (!liste.length) return [];\n\nconst tabellenzeilen = liste.map(v =>\n  `<tr style=\"background:#fff0f0\"><td>${v.vorgangsId}</td><td>${v.formularName}</td><td>${v.betreff || '–'}</td><td>${v.fristDatum}</td><td style=\"color:darkred;font-weight:bold\">${v.ueberfaelligTage} Tag(e)</td><td>${v.sachbearbeiter || 'nicht zugewiesen'}</td></tr>`\n).join('');\n\nconst html = `<h2>🚨 KRITISCH: ${liste.length} Vorgang/Vorgänge massiv überfällig</h2>\n<p><strong>Handlungsbedarf!</strong> Diese Vorgänge sind seit über ${d.fristKritischTage} Tagen überfällig und könnten rechtliche oder politische Konsequenzen haben.</p>\n<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\">\n  <thead><tr><th>Vorgangs-ID</th><th>Formular</th><th>Betreff</th><th>Fristablauf</th><th>Überfällig</th><th>Sachbearbeitung</th></tr></thead>\n  <tbody>${tabellenzeilen}</tbody>\n</table>\n<p>Bitte veranlassen Sie sofortige Maßnahmen.<br>\nGesamtübersicht: <a href=\"${d.formcycleBaseUrl}/ui\">${d.formcycleBaseUrl}/ui</a></p>`;\n\nreturn [{ json: { ...d, emailHtml: html, betreff: `🚨 KRITISCH: ${liste.length} Vorgang/Vorgänge seit über ${d.fristKritischTage} Tagen überfällig`, an: d.emailManagement } }];"
+      },
+      "id": "email-stufe3-aufbereiten",
+      "name": "E-Mail Stufe 3 aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 600]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.an }}",
+        "subject": "={{ $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ $json.emailHtml }}",
+        "options": {}
+      },
+      "id": "email-versenden-stufe1",
+      "name": "E-Mail Erinnerung senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.an }}",
+        "subject": "={{ $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ $json.emailHtml }}",
+        "options": {}
+      },
+      "id": "email-versenden-stufe2",
+      "name": "E-Mail Eskalation senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 400]
+    },
+    {
+      "parameters": {
+        "fromEmail": "n8n@behoerde.example.de",
+        "toEmail": "={{ $json.an }}",
+        "subject": "={{ $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ $json.emailHtml }}",
+        "options": {}
+      },
+      "id": "email-versenden-stufe3",
+      "name": "E-Mail kritische Eskalation senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lauf-Protokoll: Zusammenfassung loggen\nconst d = $('Fristen prüfen & Eskalationsstufe bestimmen').item.json;\nconst jetzt = new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin' });\n\nconsole.log(`[${jetzt}] Fristprüfung abgeschlossen:`);\nconsole.log(`  Stufe 1 (Erinnerung): ${d.kategorisiert.stufe1.length}`);\nconsole.log(`  Stufe 2 (Eskalation): ${d.kategorisiert.stufe2.length}`);\nconsole.log(`  Stufe 3 (Kritisch):   ${d.kategorisiert.stufe3.length}`);\nconsole.log(`  Gesamt überfällig:    ${d.gesamt}`);\n\nreturn [{ json: { status: 'Keine überfälligen Vorgänge', zeitstempel: jetzt } }];"
+      },
+      "id": "kein-handlungsbedarf",
+      "name": "Kein Handlungsbedarf – Protokoll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 800]
+    }
+  ],
+  "connections": {
+    "Mo–Fr 06:00 und 12:00 Uhr": {
+      "main": [[{ "node": "Konfiguration", "type": "main", "index": 0 }]]
+    },
+    "Konfiguration": {
+      "main": [[{ "node": "Offene Vorgänge von Formcycle abrufen", "type": "main", "index": 0 }]]
+    },
+    "Offene Vorgänge von Formcycle abrufen": {
+      "main": [[{ "node": "Fristen prüfen & Eskalationsstufe bestimmen", "type": "main", "index": 0 }]]
+    },
+    "Fristen prüfen & Eskalationsstufe bestimmen": {
+      "main": [[{ "node": "Überfällige Vorgänge vorhanden?", "type": "main", "index": 0 }]]
+    },
+    "Überfällige Vorgänge vorhanden?": {
+      "main": [
+        [
+          { "node": "E-Mail Stufe 1 aufbereiten", "type": "main", "index": 0 },
+          { "node": "E-Mail Stufe 2 aufbereiten", "type": "main", "index": 0 },
+          { "node": "E-Mail Stufe 3 aufbereiten", "type": "main", "index": 0 }
+        ],
+        [{ "node": "Kein Handlungsbedarf – Protokoll", "type": "main", "index": 0 }]
+      ]
+    },
+    "E-Mail Stufe 1 aufbereiten": {
+      "main": [[{ "node": "E-Mail Erinnerung senden", "type": "main", "index": 0 }]]
+    },
+    "E-Mail Stufe 2 aufbereiten": {
+      "main": [[{ "node": "E-Mail Eskalation senden", "type": "main", "index": 0 }]]
+    },
+    "E-Mail Stufe 3 aufbereiten": {
+      "main": [[{ "node": "E-Mail kritische Eskalation senden", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Fristmanagement" },
+    { "name": "Eskalation" },
+    { "name": "SLA" },
+    { "name": "E-Mail" }
+  ]
+}

@@ -1,0 +1,127 @@
+{
+  "name": "07b - Fahrzeugschein-Analyse (LangChain / Information Extractor)",
+  "_comment": "Dieser Workflow entspricht dem Screenshot-Beispiel aus der Dokumentation: Information Extractor + Azure OpenAI Chat Model + Structured Output Parser. Er ist einfacher als der HTTP-Request-Ansatz in 07.json, erfordert aber die n8n LangChain-Integration (@n8n/n8n-nodes-langchain) und ein multimodales Modell (Azure OpenAI gpt-4o oder gpt-4-vision).",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-fahrzeugschein",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 400],
+      "webhookId": "formcycle-fahrzeugschein"
+    },
+    {
+      "parameters": {
+        "model": "={{ $credentials.azureOpenAiApi.model || 'gpt-4o' }}",
+        "options": {
+          "temperature": 0,
+          "maxTokens": 1536
+        }
+      },
+      "id": "azure-openai-model",
+      "name": "Azure OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAzureOpenAi",
+      "typeVersion": 1,
+      "position": [460, 620],
+      "credentials": {
+        "azureOpenAiApi": {
+          "id": "AZURE_OPENAI_CREDENTIAL_ID",
+          "name": "Azure OpenAI (gpt-4o)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"isValidRegistrationDocument\": {\n      \"type\": \"boolean\",\n      \"description\": \"true if the image shows a valid German vehicle registration document (Zulassungsbescheinigung Teil I or Teil II), false otherwise\"\n    },\n    \"validationMessage\": {\n      \"type\": \"string\",\n      \"description\": \"If isValidRegistrationDocument is false: explanation why (e.g. 'No vehicle document detected'). If true: empty string.\"\n    },\n    \"licensePlate\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle license plate number (Kennzeichen), e.g. 'DD-AB 1234'\"\n    },\n    \"vehicleMake\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle manufacturer / Hersteller, e.g. 'Volkswagen'\"\n    },\n    \"vehicleModel\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle model, type and variant / Typ, Variante, Version\"\n    },\n    \"vehicleClass\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle class (Fahrzeugklasse), e.g. 'M1', 'N1'\"\n    },\n    \"vin\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle Identification Number / Fahrgestellnummer (17-character alphanumeric)\"\n    },\n    \"firstRegistration\": {\n      \"type\": \"string\",\n      \"description\": \"Date of first registration / Datum der Erstzulassung in format DD.MM.YYYY\"\n    },\n    \"ownerName\": {\n      \"type\": \"string\",\n      \"description\": \"Full name of the vehicle owner / Name und Vorname des Fahrzeughalters\"\n    },\n    \"ownerAddress\": {\n      \"type\": \"string\",\n      \"description\": \"Full address of the vehicle owner / Anschrift des Fahrzeughalters\"\n    },\n    \"engineDisplacement\": {\n      \"type\": \"string\",\n      \"description\": \"Engine displacement in cm³ / Hubraum in Kubikzentimetern (numeric string)\"\n    },\n    \"power\": {\n      \"type\": \"string\",\n      \"description\": \"Maximum net power in kW / Höchstleistung in Kilowatt (numeric string)\"\n    },\n    \"fuelType\": {\n      \"type\": \"string\",\n      \"description\": \"Fuel type / Kraftstoffart: Benzin, Diesel, Elektro, Hybrid, Wasserstoff, etc.\"\n    },\n    \"maxWeight\": {\n      \"type\": \"string\",\n      \"description\": \"Maximum permissible gross weight in kg / Zulässiges Gesamtgewicht in Kilogramm\"\n    },\n    \"vehicleLength\": {\n      \"type\": \"string\",\n      \"description\": \"Fahrzeuglänge in Millimetern (numeric string, may be null if not printed on document)\"\n    },\n    \"vehicleWidth\": {\n      \"type\": \"string\",\n      \"description\": \"Fahrzeugbreite in Millimetern (numeric string, may be null if not printed on document)\"\n    },\n    \"vehicleHeight\": {\n      \"type\": \"string\",\n      \"description\": \"Fahrzeughöhe in Millimetern (numeric string, may be null if not printed on document)\"\n    },\n    \"color\": {\n      \"type\": \"string\",\n      \"description\": \"Vehicle color / Farbe des Fahrzeugs\"\n    },\n    \"inspectionDate\": {\n      \"type\": \"string\",\n      \"description\": \"Next mandatory vehicle inspection HU/AU / Datum der nächsten Hauptuntersuchung, format MM.YYYY\"\n    }\n  },\n  \"required\": [\"isValidRegistrationDocument\"]\n}"
+      },
+      "id": "structured-output-parser",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [680, 620]
+    },
+    {
+      "parameters": {
+        "text": "=Analysiere dieses Bild eines deutschen Fahrzeugscheins (Zulassungsbescheinigung Teil I oder Teil II) und extrahiere alle erkennbaren Daten.\n\nWichtig:\n- Setze isValidRegistrationDocument = true wenn das Bild eindeutig einen deutschen Fahrzeugschein zeigt\n- Setze isValidRegistrationDocument = false wenn es sich um ein anderes Dokument oder kein Dokument handelt\n- Verwende null für Felder die nicht erkennbar oder nicht vorhanden sind\n- Fahrzeuglänge, -breite und -höhe stehen nur auf manchen Fahrzeugscheinen (oft leer)\n\nVorgangs-ID: {{ $json.body?.vorgangsId || 'unbekannt' }}",
+        "schemaType": "fromOutputParser",
+        "options": {
+          "systemPromptTemplate": "Du bist ein Experte für deutsche Fahrzeugdokumente und Zulassungsbescheinigungen. Analysiere das bereitgestellte Bild gewissenhaft. Extrahiere alle erkennbaren Daten präzise. Interpretiere unleserliche Stellen nicht – verwende null für unklare oder fehlende Felder."
+        }
+      },
+      "id": "information-extractor",
+      "name": "Fahrzeugschein-Daten extrahieren",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ergebnis des Information Extractors normalisieren und\n// Formcycle-Metadaten hinzufügen\nconst body = $('Webhook').item.json.body || $('Webhook').item.json;\nconst extrahiert = $input.item.json;\n\n// isValidDocument (Alias) für einheitliche JS-Kompatibilität ergänzen\n// (Das Formcycle-JavaScript prüft isValidDocument, der Structured Output Parser liefert isValidRegistrationDocument)\nconst analyse = {\n  ...extrahiert,\n  isValidDocument: extrahiert.isValidRegistrationDocument,\n  validationMessage: extrahiert.validationMessage ||\n    (extrahiert.isValidRegistrationDocument\n      ? 'Fahrzeugschein erfolgreich erkannt und Daten extrahiert.'\n      : 'Das hochgeladene Bild wurde nicht als gültiger Fahrzeugschein erkannt.')\n};\n\nreturn [{\n  json: {\n    status: 'ok',\n    vorgangsId: body.vorgangsId || '',\n    analyseart: 'fahrzeugschein',\n    analyse\n  }\n}];"
+      },
+      "id": "ergebnis-normalisieren",
+      "name": "Ergebnis normalisieren",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [920, 400]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [{ "node": "Fahrzeugschein-Daten extrahieren", "type": "main", "index": 0 }]
+      ]
+    },
+    "Azure OpenAI Chat Model": {
+      "ai_languageModel": [
+        [{ "node": "Fahrzeugschein-Daten extrahieren", "type": "ai_languageModel", "index": 0 }]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [{ "node": "Fahrzeugschein-Daten extrahieren", "type": "ai_outputParser", "index": 0 }]
+      ]
+    },
+    "Fahrzeugschein-Daten extrahieren": {
+      "main": [
+        [{ "node": "Ergebnis normalisieren", "type": "main", "index": 0 }]
+      ]
+    },
+    "Ergebnis normalisieren": {
+      "main": [
+        [{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "KI-Analyse" },
+    { "name": "LangChain" },
+    { "name": "Information Extractor" },
+    { "name": "Azure OpenAI" },
+    { "name": "Fahrzeugschein" },
+    { "name": "Structured Output" }
+  ]
+}

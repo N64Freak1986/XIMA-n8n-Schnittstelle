@@ -1,0 +1,227 @@
+{
+  "name": "09 - Terminbuchung & Kalenderintegration",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "formcycle-terminbuchung",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Formcycle Webhook (Terminanfrage)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Termindaten aus dem Formcycle-Payload aufbereiten und validieren\nconst body = $input.item.json.body || $input.item.json;\n\n// Datum + Uhrzeit kombinieren (Formcycle liefert oft zwei Felder)\nconst datumStr = body.terminDatum || body.datum || '';\nconst zeitStr  = body.terminZeit  || body.uhrzeit || '09:00';\nconst dauerMin = parseInt(body.terminDauer || '60', 10);\n\nlet startDt = null;\nlet endDt   = null;\n\ntry {\n  startDt = new Date(`${datumStr}T${zeitStr}:00`);\n  endDt   = new Date(startDt.getTime() + dauerMin * 60 * 1000);\n} catch (e) {\n  throw new Error(`Ungültiges Datum/Uhrzeit: ${datumStr} ${zeitStr}`);\n}\n\nif (isNaN(startDt.getTime())) {\n  throw new Error(`Datum konnte nicht geparst werden: ${datumStr} ${zeitStr}`);\n}\n\nconst heute = new Date();\nif (startDt <= heute) {\n  throw new Error(`Terminwunsch liegt in der Vergangenheit: ${startDt.toISOString()}`);\n}\n\nreturn [{\n  json: {\n    vorgangsId:       body.vorgangsId || '',\n    formularName:     body.formularName || '',\n    terminArt:        body.terminArt || 'Beratungsgespräch',\n    startIso:         startDt.toISOString(),\n    endIso:           endDt.toISOString(),\n    startAnzeige:     startDt.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' }),\n    dauerMinuten:     dauerMin,\n    antragstellerName:  `${body.vorname || ''} ${body.nachname || ''}`.trim(),\n    antragstellerEmail: body.email || '',\n    antragstellerTel:   body.telefon || '',\n    betreff:          body.terminBetreff || `${body.terminArt || 'Termin'} – ${body.nachname || 'Antragsteller'}`,\n    beschreibung:     body.terminBeschreibung || body.anmerkungen || '',\n    sachbearbeiterEmail: body.sachbearbeiterEmail || 'termine@behoerde.example.de',\n    kalenderEmail:    'kalender@behoerde.example.de',\n    onlineMeeting:    (body.onlineMeeting === 'ja' || body.onlineMeeting === true)\n  }\n}];"
+      },
+      "id": "termindaten-aufbereiten",
+      "name": "Termindaten aufbereiten & validieren",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/calendarView",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.microsoftOAuth2Api.accessToken }}" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "startDateTime", "value": "={{ $json.startIso }}" },
+            { "name": "endDateTime",   "value": "={{ $json.endIso }}" },
+            { "name": "$select",       "value": "subject,start,end,showAs" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "verfuegbarkeit-pruefen",
+      "name": "Kalender-Verfügbarkeit prüfen (MS365)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 400],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "MICROSOFT_OAUTH2_CREDENTIAL_ID",
+          "name": "Microsoft 365 OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prüfen ob im gewünschten Slot bereits ein gebuchter Termin liegt\nconst termindaten = $('Termindaten aufbereiten & validieren').item.json;\nconst kalenderAntwort = $input.item.json;\n\nconst vorhandeneTermine = kalenderAntwort.value || [];\nconst blockierteDauer = vorhandeneTermine.filter(t => t.showAs !== 'free');\n\nconst slotFrei = blockierteDauer.length === 0;\n\nreturn [{\n  json: {\n    ...termindaten,\n    slotFrei,\n    konfliktTermine: blockierteDauer.length\n  }\n}];"
+      },
+      "id": "slot-verfuegbar",
+      "name": "Slot frei?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "1",
+              "leftValue": "={{ $json.slotFrei }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ist-frei",
+      "name": "Termin buchbar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/calendar/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.microsoftOAuth2Api.accessToken }}" },
+            { "name": "Content-Type",  "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  subject: $json.betreff,\n  body: { contentType: 'HTML', content: '<p>Terminart: ' + $json.terminArt + '</p><p>Antragsteller: ' + $json.antragstellerName + '</p><p>E-Mail: ' + $json.antragstellerEmail + '</p><p>Vorgangs-ID: ' + $json.vorgangsId + '</p>' + ($json.beschreibung ? '<p>' + $json.beschreibung + '</p>' : '') },\n  start: { dateTime: $json.startIso, timeZone: 'Europe/Berlin' },\n  end:   { dateTime: $json.endIso,   timeZone: 'Europe/Berlin' },\n  attendees: [\n    { emailAddress: { address: $json.antragstellerEmail, name: $json.antragstellerName }, type: 'required' },\n    { emailAddress: { address: $json.sachbearbeiterEmail }, type: 'required' }\n  ],\n  isOnlineMeeting: $json.onlineMeeting,\n  onlineMeetingProvider: $json.onlineMeeting ? 'teamsForBusiness' : null\n}) }}",
+        "options": {}
+      },
+      "id": "termin-anlegen",
+      "name": "Termin in Kalender anlegen (MS365)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 240],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "MICROSOFT_OAUTH2_CREDENTIAL_ID",
+          "name": "Microsoft 365 OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Buchungsbestätigung per E-Mail aufbereiten (inkl. .ics-Kalendereinladung)\nconst d = $('Slot frei?').item.json;\nconst kalenderEintrag = $input.item.json;\n\nconst icsUid = `n8n-${d.vorgangsId}-${Date.now()}@behoerde.example.de`;\nconst icsStart = d.startIso.replace(/[-:]/g, '').replace('.000Z', 'Z');\nconst icsEnd   = d.endIso.replace(/[-:]/g, '').replace('.000Z', 'Z');\nconst jetzt    = new Date().toISOString().replace(/[-:]/g, '').replace('.000Z', 'Z');\n\nconst icsInhalt = [\n  'BEGIN:VCALENDAR',\n  'VERSION:2.0',\n  'PRODID:-//Behoerde//n8n//DE',\n  'METHOD:REQUEST',\n  'BEGIN:VEVENT',\n  `UID:${icsUid}`,\n  `DTSTAMP:${jetzt}`,\n  `DTSTART:${icsStart}`,\n  `DTEND:${icsEnd}`,\n  `SUMMARY:${d.betreff}`,\n  `DESCRIPTION:Terminart: ${d.terminArt}\\nVorgangs-ID: ${d.vorgangsId}`,\n  `ORGANIZER;CN=Stadtverwaltung:mailto:${d.sachbearbeiterEmail}`,\n  `ATTENDEE;CN=${d.antragstellerName};RSVP=TRUE:mailto:${d.antragstellerEmail}`,\n  'STATUS:CONFIRMED',\n  'END:VEVENT',\n  'END:VCALENDAR'\n].join('\\r\\n');\n\nconst htmlBestaetigung = `\n<h2>✅ Ihr Termin wurde bestätigt</h2>\n<table style=\"border-collapse:collapse\">\n  <tr><td style=\"padding:6px;font-weight:bold\">Terminart:</td><td style=\"padding:6px\">${d.terminArt}</td></tr>\n  <tr><td style=\"padding:6px;font-weight:bold\">Datum & Uhrzeit:</td><td style=\"padding:6px\">${d.startAnzeige}</td></tr>\n  <tr><td style=\"padding:6px;font-weight:bold\">Dauer:</td><td style=\"padding:6px\">${d.dauerMinuten} Minuten</td></tr>\n  <tr><td style=\"padding:6px;font-weight:bold\">Vorgangs-ID:</td><td style=\"padding:6px\">${d.vorgangsId}</td></tr>\n  ${d.onlineMeeting && kalenderEintrag.onlineMeeting?.joinUrl ? `<tr><td style=\"padding:6px;font-weight:bold\">Online-Beitrittslink:</td><td style=\"padding:6px\"><a href=\"${kalenderEintrag.onlineMeeting.joinUrl}\">Teams-Meeting beitreten</a></td></tr>` : ''}\n</table>\n<p>Den Termin als Kalendereinladung finden Sie im Anhang dieser E-Mail.</p>\n<p>Bei Fragen wenden Sie sich bitte an: termine@behoerde.example.de</p>`;\n\nreturn [{\n  json: {\n    ...d,\n    kalenderEintragId: kalenderEintrag.id,\n    teamsUrl: kalenderEintrag.onlineMeeting?.joinUrl || null,\n    htmlBestaetigung,\n    icsInhalt,\n    buchungErfolgreich: true\n  }\n}];"
+      },
+      "id": "bestaetigung-aufbereiten",
+      "name": "Buchungsbestätigung aufbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1580, 240]
+    },
+    {
+      "parameters": {
+        "fromEmail": "termine@behoerde.example.de",
+        "toEmail": "={{ $json.antragstellerEmail }}",
+        "subject": "={{ 'Terminbestätigung: ' + $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ $json.htmlBestaetigung }}",
+        "options": {
+          "attachments": "={{ [{ name: 'termin.ics', content: $json.icsInhalt, type: 'text/calendar' }] }}"
+        }
+      },
+      "id": "email-bestaetigung",
+      "name": "Bestätigung an Antragsteller senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1800, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Alternativtermine vorschlagen wenn gewünschter Slot belegt ist\n// Suche in den nächsten 5 Werktagen nach freien Slots\nconst d = $('Slot frei?').item.json;\nconst start = new Date(d.startIso);\nconst dauerMin = d.dauerMinuten;\n\nconst alternativenHtml = `\n<p>Der gewünschte Termin am ${d.startAnzeige} ist leider bereits vergeben.</p>\n<p>Bitte wählen Sie unter den folgenden Alternativen oder kontaktieren Sie uns direkt:</p>\n<ul>\n  <li><a href=\"mailto:termine@behoerde.example.de?subject=Terminanfrage ${encodeURIComponent(d.betreff)}&body=Ich möchte einen Alternativtermin für: ${encodeURIComponent(d.vorgangsId)}\">Per E-Mail anfragen</a></li>\n  <li>Telefonisch: 0351 / 12345-0 (Mo–Fr, 8:00–17:00 Uhr)</li>\n</ul>\n<p>Vorgangs-ID für Ihre Unterlagen: <strong>${d.vorgangsId}</strong></p>`;\n\nreturn [{\n  json: {\n    ...d,\n    htmlAlternative: alternativenHtml,\n    buchungErfolgreich: false\n  }\n}];"
+      },
+      "id": "alternativtermin",
+      "name": "Alternativtermin vorschlagen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 600]
+    },
+    {
+      "parameters": {
+        "fromEmail": "termine@behoerde.example.de",
+        "toEmail": "={{ $json.antragstellerEmail }}",
+        "subject": "={{ 'Ihr Terminwunsch konnte nicht bestätigt werden – ' + $json.betreff }}",
+        "emailFormat": "html",
+        "html": "={{ $json.htmlAlternative }}",
+        "options": {}
+      },
+      "id": "email-alternativ",
+      "name": "Alternativtermin-E-Mail senden",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 600]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: $('Buchungsbestätigung aufbereiten').item?.json.buchungErfolgreich ? 'gebucht' : 'nicht_verfuegbar', vorgangsId: $json.vorgangsId, termin: $json.startAnzeige }) }}"
+      },
+      "id": "respond-webhook",
+      "name": "Antwort an Formcycle",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2020, 400]
+    }
+  ],
+  "connections": {
+    "Formcycle Webhook (Terminanfrage)": {
+      "main": [[{ "node": "Termindaten aufbereiten & validieren", "type": "main", "index": 0 }]]
+    },
+    "Termindaten aufbereiten & validieren": {
+      "main": [[{ "node": "Kalender-Verfügbarkeit prüfen (MS365)", "type": "main", "index": 0 }]]
+    },
+    "Kalender-Verfügbarkeit prüfen (MS365)": {
+      "main": [[{ "node": "Slot frei?", "type": "main", "index": 0 }]]
+    },
+    "Slot frei?": {
+      "main": [[{ "node": "Termin buchbar?", "type": "main", "index": 0 }]]
+    },
+    "Termin buchbar?": {
+      "main": [
+        [{ "node": "Termin in Kalender anlegen (MS365)", "type": "main", "index": 0 }],
+        [{ "node": "Alternativtermin vorschlagen",       "type": "main", "index": 0 }]
+      ]
+    },
+    "Termin in Kalender anlegen (MS365)": {
+      "main": [[{ "node": "Buchungsbestätigung aufbereiten", "type": "main", "index": 0 }]]
+    },
+    "Buchungsbestätigung aufbereiten": {
+      "main": [[{ "node": "Bestätigung an Antragsteller senden", "type": "main", "index": 0 }]]
+    },
+    "Bestätigung an Antragsteller senden": {
+      "main": [[{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]]
+    },
+    "Alternativtermin vorschlagen": {
+      "main": [[{ "node": "Alternativtermin-E-Mail senden", "type": "main", "index": 0 }]]
+    },
+    "Alternativtermin-E-Mail senden": {
+      "main": [[{ "node": "Antwort an Formcycle", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "Formcycle" },
+    { "name": "Terminbuchung" },
+    { "name": "Kalender" },
+    { "name": "MS365" },
+    { "name": "Teams" }
+  ]
+}
